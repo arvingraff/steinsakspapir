@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Stein · Saks · Papir — Battle Edition</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.ably.com/lib/ably.min-2.js"></script>
+<style>
+  :root {
+    --hp-green:#44d750;--hp-yellow:#ebc800;--hp-red:#eb3400;
+    --box-bg:#f8f4d8;--box-bd:#503020;--box-dark:#342c24;
+    --btn:#1c2046;--btn-h:#3a4691;--btn-bd:#5862ac;
+    --gold:#ffc828;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;overflow:hidden;}
+  body{
+    font-family:'Courier New',Courier,monospace;
+    background:#0a0a12;color:#f5f8ff;
+    height:100vh;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+  }
+
+  /* ── POKÉMON-STYLE BACKGROUND ── */
+  #bg{
+    position:fixed;inset:0;z-index:0;
+    /* Sky gradient top, grass bottom — like Gen 5 */
+    background:
+      linear-gradient(180deg,
+        #1a2a6e 0%, #2a4aaa 30%, #4a7ad4 48%,
+        #5a9a3a 50%, #3a7a1a 65%, #2a5a0a 80%, #1a3a06 100%
+      );
+  }
+  /* Dividing line between sky and grass */
+  #bg::after{
+    content:'';position:absolute;left:0;right:0;top:48%;height:4px;
+    background:linear-gradient(90deg,#2a5a10,#5ab030,#2a5a10);
+    box-shadow:0 0 18px #5ab03088;
+  }
+  #stars{position:fixed;inset:0;z-index:0;}
+
+  /* ── SCREENS ── */
+  .screen{
+    position:relative;z-index:1;
+    width:100%;max-width:920px;
+    padding:10px 14px;
+    display:none;flex-direction:column;align-items:center;gap:8px;
+    /* fill exactly viewport height so nothing goes behind browser bar */
+    height:100vh;justify-content:center;
+    overflow:hidden;
+  }
+  .screen.active{display:flex;}
+
+  /* ── BATTLE SCREEN scrolls if needed ── */
+  #battle-screen{
+    gap:5px;
+    justify-content:flex-start;
+    padding-top:8px;
+    overflow-y:auto;
+    overflow-x:hidden;
+  }
+
+  /* ── LANG SCREEN ── */
+  #lang-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;width:100%;max-width:700px;}
+  .lang-btn{
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:10px;
+    color:#f5f8ff;padding:10px 6px;cursor:pointer;font-size:13px;
+    font-family:inherit;text-align:center;transition:background .15s,transform .1s;
+  }
+  .lang-btn:hover{background:var(--btn-h);transform:scale(1.04);}
+
+  /* ── MENU SCREEN ── */
+  #menu-title{font-size:clamp(20px,4vw,46px);font-weight:bold;color:var(--gold);text-shadow:0 0 24px #ffc82888;text-align:center;letter-spacing:2px;}
+  #menu-sub{font-size:clamp(11px,2vw,18px);color:#8898cc;letter-spacing:4px;margin-top:-4px;}
+  .menu-btn{
+    width:100%;max-width:400px;
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:14px;
+    color:#f5f8ff;padding:14px 24px;cursor:pointer;font-size:17px;
+    font-family:inherit;font-weight:bold;text-align:center;
+    transition:background .15s,transform .1s;margin:3px 0;
+  }
+  .menu-btn:hover{background:var(--btn-h);transform:scale(1.03);}
+
+  /* ── HP NAMEPLATES ── */
+  .combatant{width:100%;max-width:900px;}
+  .nameplate{
+    display:flex;align-items:center;
+    background:var(--box-bg);border:3px solid var(--box-bd);
+    border-radius:12px;padding:6px 12px;
+  }
+  .nameplate .name{font-size:clamp(13px,2.2vw,20px);font-weight:bold;color:var(--box-dark);min-width:80px;}
+  .hp-bar-wrap{display:flex;align-items:center;gap:7px;flex:1;margin-left:12px;}
+  .hp-label{font-size:12px;font-weight:bold;color:var(--box-dark);white-space:nowrap;}
+  .hp-track{flex:1;height:14px;background:#c8c0a8;border-radius:7px;border:2px solid var(--box-bd);overflow:hidden;}
+  .hp-fill{height:100%;border-radius:5px;transition:width .5s,background .5s;}
+  .hp-num{font-size:12px;color:var(--box-dark);font-weight:bold;white-space:nowrap;}
+
+  /* ── ARENA — TRUE Pokémon Gen 5 perspective ── */
+  #arena{
+    width:100%;max-width:900px;
+    height:clamp(140px,26vh,220px);
+    position:relative;overflow:hidden;
+    border-radius:18px;
+    background:
+      /* sky */
+      linear-gradient(180deg, #4a7ad4 0%, #6aaced 38%, #a8d0f0 50%,
+      /* ground */
+      #6ab840 52%, #4a9020 65%, #2a6010 100%);
+    border:3px solid #2a5a10;
+    box-shadow:0 4px 24px #00000066;
+    flex-shrink:0;
+  }
+
+  /* horizon line glow */
+  #arena::before{
+    content:'';position:absolute;left:0;right:0;top:50%;height:3px;
+    background:linear-gradient(90deg,transparent,#88dd4488,#ffffff44,#88dd4488,transparent);
+    z-index:1;
+  }
+
+  /* OPPONENT platform — top-right, small (far away) */
+  #plat-opp{
+    position:absolute;
+    bottom:46%;right:8%;
+    width:28%;height:0;
+    border-left:0px solid transparent;
+    border-right:0px solid transparent;
+    /* 3D ellipse platform */
+    background:transparent;
+  }
+  #plat-opp::after{
+    content:'';position:absolute;
+    width:120%;height:22px;
+    left:-10%;top:0;
+    background:radial-gradient(ellipse 100% 100% at 50% 50%,#7acc3088 0%,#4a8818aa 50%,transparent 100%);
+    border-radius:50%;
+    transform:perspective(120px) rotateX(55deg);
+    filter:blur(1px);
+  }
+
+  /* PLAYER platform — bottom-left, big (close up) */
+  #plat-pl{
+    position:absolute;
+    bottom:6%;left:6%;
+    width:36%;
+  }
+  #plat-pl::after{
+    content:'';position:absolute;
+    width:100%;height:30px;
+    left:0;top:0;
+    background:radial-gradient(ellipse 100% 100% at 50% 50%,#7acc3099 0%,#3a7810bb 55%,transparent 100%);
+    border-radius:50%;
+    transform:perspective(160px) rotateX(55deg);
+    filter:blur(2px);
+  }
+
+  /* OPPONENT hand — small, top-right, facing LEFT (toward player) */
+  #hand-o{
+    position:absolute;
+    right:10%;
+    bottom:46%;
+    font-size:clamp(36px,7vw,72px);
+    transform:scaleX(-1); /* faces left */
+    transform-origin:bottom center;
+    transition:transform .3s,bottom .3s;
+    filter:drop-shadow(0 4px 8px #00000077);
+    z-index:3;
+    line-height:1;
+  }
+
+  /* PLAYER hand — big, bottom-left, facing RIGHT (toward opponent) */
+  #hand-p{
+    position:absolute;
+    left:6%;
+    bottom:10%;
+    font-size:clamp(62px,13vw,130px);
+    transform:none; /* already faces right */
+    transform-origin:bottom center;
+    transition:transform .3s,bottom .3s;
+    filter:drop-shadow(0 8px 18px #00000088);
+    z-index:3;
+    line-height:1;
+  }
+
+  #vs-badge{
+    position:absolute;top:44%;left:50%;transform:translate(-50%,-50%);
+    font-size:clamp(16px,3vw,28px);font-weight:bold;
+    color:var(--gold);text-shadow:0 0 16px #ffc82899,0 2px 4px #000;
+    z-index:4;
+  }
+
+  /* clouds decoration */
+  #arena-cloud1,#arena-cloud2{
+    position:absolute;top:8%;
+    font-size:clamp(20px,4vw,36px);
+    opacity:0.35;z-index:2;
+    animation:drift 18s linear infinite;
+  }
+  #arena-cloud1{left:-5%;}
+  #arena-cloud2{left:55%;animation-delay:-9s;}
+  @keyframes drift{0%{transform:translateX(0);}100%{transform:translateX(20px);}}
+
+  /* ── DIALOG BOX — Pokémon style ── */
+  #dialog-box{
+    width:100%;max-width:900px;
+    background:var(--box-bg);border:4px solid var(--box-bd);border-radius:14px;
+    padding:10px 16px;min-height:54px;
+    font-size:clamp(12px,1.9vw,17px);font-weight:bold;color:var(--box-dark);
+    line-height:1.5;position:relative;flex-shrink:0;
+  }
+  #dialog-box::after{content:"▼";position:absolute;bottom:6px;right:12px;color:var(--box-bd);font-size:11px;animation:blink 1s infinite;}
+  @keyframes blink{0%,100%{opacity:1;}50%{opacity:0;}}
+
+  /* ── MOVE PANEL — 4×3 grid, always fully visible ── */
+  #move-panel{
+    width:100%;max-width:900px;
+    background:var(--box-bg);border:4px solid var(--box-bd);border-radius:14px;
+    padding:8px;flex-shrink:0;
+  }
+  #move-grid{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:5px;
+  }
+  .move-btn{
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:9px;
+    color:#f5f8ff;padding:7px 3px;cursor:pointer;
+    font-size:clamp(10px,1.5vw,14px);
+    font-family:inherit;font-weight:bold;text-align:center;
+    transition:background .12s,transform .1s;line-height:1.25;
+  }
+  .move-btn:hover:not(:disabled){background:var(--btn-h);transform:scale(1.05);}
+  .move-btn:disabled{opacity:0.35;cursor:not-allowed;}
+  .move-emoji{font-size:clamp(16px,2.8vw,26px);display:block;margin-bottom:1px;}
+
+  /* ── GAME OVER ── */
+  #gameover-overlay{
+    position:fixed;inset:0;z-index:50;
+    display:none;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(0,0,0,0.78);
+  }
+  #gameover-overlay.active{display:flex;}
+  #gameover-box{
+    background:var(--box-bg);border:5px solid var(--box-bd);border-radius:22px;
+    padding:36px 52px;text-align:center;max-width:480px;width:92%;
+  }
+  #gameover-title{font-size:clamp(26px,6vw,50px);font-weight:bold;margin-bottom:10px;}
+  #gameover-sub{font-size:clamp(13px,2.5vw,19px);color:#555;margin-bottom:24px;}
+  .go-btn{
+    display:block;width:100%;margin:7px 0;
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:12px;
+    color:#f5f8ff;padding:13px;cursor:pointer;font-size:15px;
+    font-family:inherit;font-weight:bold;transition:background .15s;
+  }
+  .go-btn:hover{background:var(--btn-h);}
+
+  /* ── RULEBOOK ── */
+  #rulebook-toggle{
+    width:100%;max-width:900px;
+    background:#2a1a4e;border:2px solid #7a5aaa;border-radius:10px;
+    color:#ddc8ff;padding:7px 14px;cursor:pointer;font-size:13px;
+    font-family:inherit;font-weight:bold;text-align:left;
+    display:flex;align-items:center;justify-content:space-between;
+    transition:background .15s;flex-shrink:0;
+  }
+  #rulebook-toggle:hover{background:#3a2a6e;}
+  #rulebook-arrow{transition:transform .25s;font-style:normal;}
+  #rulebook-panel{
+    width:100%;max-width:900px;
+    background:#1a0e38;border:2px solid #7a5aaa;border-radius:10px;
+    padding:10px;display:none;flex-shrink:0;
+    overflow-y:auto;max-height:38vh;
+  }
+  #rulebook-panel.open{display:block;}
+  .rule-row{
+    display:flex;align-items:center;gap:6px;
+    padding:4px 6px;border-radius:7px;margin-bottom:3px;
+    background:#ffffff08;font-size:clamp(10px,1.4vw,13px);
+    flex-wrap:wrap;
+  }
+  .rule-move{font-weight:bold;color:#ffc828;min-width:90px;white-space:nowrap;}
+  .rule-beats{color:#44d750;font-size:11px;flex:1;}
+  #round-flash{position:fixed;inset:0;z-index:40;pointer-events:none;opacity:0;transition:opacity .15s;}
+  .particle{position:fixed;pointer-events:none;z-index:45;font-size:22px;animation:pfloat 1.2s ease-out forwards;}
+  @keyframes pfloat{0%{opacity:1;transform:translateY(0) scale(1);}100%{opacity:0;transform:translateY(-110px) scale(0.3);}}
+
+  /* ── INPUT SCREEN ── */
+  #input-screen{gap:14px;}
+  .input-label{font-size:15px;font-weight:bold;color:#aabbee;align-self:flex-start;}
+  .text-input{
+    width:100%;max-width:400px;
+    background:#1c2046;border:2px solid var(--btn-bd);border-radius:10px;
+    color:#f5f8ff;padding:11px 15px;font-size:17px;font-family:inherit;outline:none;
+  }
+  .text-input:focus{border-color:var(--gold);}
+  #input-info{font-size:13px;color:#8898cc;text-align:center;}
+
+  /* ── LOBBY ── */
+  #lobby-screen{gap:14px;}
+  #lobby-msg{font-size:18px;color:var(--gold);text-align:center;white-space:pre-line;}
+  #lobby-ip{font-size:14px;color:#aabbee;text-align:center;line-height:1.8;}
+
+  /* hide scrollbar but allow scroll */
+  #battle-screen::-webkit-scrollbar{display:none;}
+
+  /* ── RESPONSIVE ── */
+  @media(max-width:600px){
+    #move-grid{grid-template-columns:repeat(3,1fr);}
+    #lang-grid{grid-template-columns:repeat(3,1fr);}
+  }
+  @media(max-width:380px){
+    #move-grid{grid-template-columns:repeat(2,1fr);}
+    #lang-grid{grid-template-columns:repeat(2,1fr);}
+  }
+</style>
+</head>
+<body>
+
+<!-- Starfield background -->
+<div id="bg"></div>
+<canvas id="stars"></canvas>
+
+<!-- ══════════ LANGUAGE SCREEN ══════════ -->
+<div class="screen active" id="lang-screen">
+  <div id="menu-title" style="margin-bottom:8px;">🌐 Choose Language</div>
+  <div id="lang-grid"></div>
+</div>
+
+<!-- ══════════ MENU SCREEN ══════════ -->
+<div class="screen" id="menu-screen">
+  <div id="menu-title" id="mtitle">⚔ Stein · Saks · Papir ⚔</div>
+  <div id="menu-sub">BATTLE EDITION</div>
+  <div style="height:8px;"></div>
+  <button class="menu-btn" id="btn-cpu">🤖 VS Datamaskin</button>
+  <button class="menu-btn" id="btn-host">📡 Host online kamp</button>
+  <button class="menu-btn" id="btn-join">🔗 Bli med online</button>
+  <button class="menu-btn" id="btn-lang" style="opacity:0.7;font-size:14px;">🌐 Bytt språk</button>
+  <div style="margin-top:8px;font-size:12px;color:#556;text-align:center;" id="online-note">
+    Online: spilles over samme WiFi (LAN)
+  </div>
+</div>
+
+<!-- ══════════ NAME INPUT SCREEN ══════════ -->
+<div class="screen" id="input-screen">
+  <div id="menu-title">👤 Ditt navn</div>
+  <span class="input-label" id="lbl-name">Ditt navn:</span>
+  <input class="text-input" id="inp-name" type="text" maxlength="16" placeholder="Ditt navn"/>
+  <span class="input-label" id="lbl-ip" style="display:none;">Kode fra verten:</span>
+  <input class="text-input" id="inp-ip" type="text" placeholder="ABC123" style="display:none;text-transform:uppercase;letter-spacing:4px;font-size:22px;"/>
+  <div id="input-info"></div>
+  <button class="menu-btn" id="btn-ok" style="max-width:300px;">OK ▶</button>
+  <button class="menu-btn" id="btn-back-input" style="max-width:300px;opacity:0.6;font-size:14px;">← Tilbake</button>
+</div>
+
+<!-- ══════════ LOBBY / WAITING SCREEN ══════════ -->
+<div class="screen" id="lobby-screen">
+  <div id="menu-title">📡 Online</div>
+  <div id="lobby-msg">Venter på motspiller…</div>
+  <div id="lobby-ip"></div>
+  <button class="menu-btn" id="btn-back-lobby" style="max-width:300px;opacity:0.6;font-size:14px;">← Avbryt</button>
+</div>
+
+<!-- ══════════ BATTLE SCREEN ══════════ -->
+<div class="screen" id="battle-screen">
+
+  <!-- Opponent HP — top, aligned RIGHT like Pokémon -->
+  <div class="combatant" style="display:flex;justify-content:flex-end;">
+    <div class="nameplate" style="max-width:420px;width:100%;">
+      <span class="name" id="opp-name">DATAMASKIN</span>
+      <div class="hp-bar-wrap">
+        <span class="hp-label">HP</span>
+        <div class="hp-track"><div class="hp-fill" id="opp-hp-fill" style="width:100%;background:var(--hp-green);"></div></div>
+        <span class="hp-num" id="opp-hp-num">5 / 5</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Arena — Pokémon Gen 5 3D battle stage -->
+  <div id="arena">
+    <div id="arena-cloud1">☁️</div>
+    <div id="arena-cloud2">☁️</div>
+    <div id="plat-opp"></div>
+    <div id="plat-pl"></div>
+    <div id="hand-o">🤜</div>
+    <div id="vs-badge">VS</div>
+    <div id="hand-p">🤛</div>
+  </div>
+
+  <!-- Player HP — bottom, aligned LEFT like Pokémon -->
+  <div class="combatant" style="display:flex;justify-content:flex-start;">
+    <div class="nameplate" style="max-width:420px;width:100%;">
+      <span class="name" id="pl-name">DU</span>
+      <div class="hp-bar-wrap">
+        <span class="hp-label">HP</span>
+        <div class="hp-track"><div class="hp-fill" id="pl-hp-fill" style="width:100%;background:var(--hp-green);"></div></div>
+        <span class="hp-num" id="pl-hp-num">5 / 5</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dialog -->
+  <div id="dialog-box">Velg et trekk!</div>
+
+  <!-- Rulebook toggle -->
+  <button id="rulebook-toggle" onclick="toggleRulebook()">
+    <span>📖 Regelbok — hva slår hva?</span>
+    <i id="rulebook-arrow">▼</i>
+  </button>
+  <div id="rulebook-panel"></div>
+
+  <!-- Move panel — all 11 moves always visible -->
+  <div id="move-panel">
+    <div id="move-grid"></div>
+  </div>
+
+</div>
+
+<!-- ══════════ GAME OVER OVERLAY ══════════ -->
+<div id="gameover-overlay">
+  <div id="gameover-box">
+    <div id="gameover-title">🏆 SEIER!</div>
+    <div id="gameover-sub">Du vant!</div>
+    <button class="go-btn" id="btn-rematch">🔄 Spill igjen</button>
+    <button class="go-btn" id="btn-back-go">🏠 Tilbake til meny</button>
+  </div>
+</div>
+
+<!-- Round flash -->
+<div id="round-flash"></div>
+
+<script>
+// ══════════════════════════════════════════════════
+//   STRINGS / LOCALISATION
+// ══════════════════════════════════════════════════
+const LANGUAGES = [
+  ["no","🇳🇴","Norsk","Norwegian"],
+  ["en","🇬🇧","English","English"],
+  ["es","🇪🇸","Español","Spanish"],
+  ["fr","🇫🇷","Français","French"],
+  ["de","🇩🇪","Deutsch","German"],
+  ["it","🇮🇹","Italiano","Italian"],
+  ["pt","🇧🇷","Português","Portuguese"],
+  ["ru","🇷🇺","Русский","Russian"],
+  ["zh","🇨🇳","中文","Chinese"],
+  ["ja","🇯🇵","日本語","Japanese"],
+  ["ko","🇰🇷","한국어","Korean"],
+  ["tr","🇹🇷","Türkçe","Turkish"],
+  ["pl","🇵🇱","Polski","Polish"],
+  ["nl","🇳🇱","Nederlands","Dutch"],
+  ["sv","🇸🇪","Svenska","Swedish"],
+  ["da","🇩🇰","Dansk","Danish"],
+  ["fi","🇫🇮","Suomi","Finnish"],
+  ["de","🇦🇹","Österreichisch","Austrian German"],
+];
+
+const STRINGS = {
+no:{title:"⚔ Stein · Saks · Papir ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Datamaskin",host:"📡 Host online kamp",join:"🔗 Bli med online",lang:"🌐 Bytt språk",online_note:"Online: spilles over samme WiFi (LAN)",choose:"Velg et trekk!",waiting_opp:"Venter på motspilleren…",waiting_res:"Venter på resultat…",rematch:"🔄 Spill igjen",back_menu:"🏠 Tilbake til meny",you_win:"🏆 SEIER!",you_lose:"💀 TAPTE!",wins:"{} vinner!",won:"{} vant!",draw:"🤝 Uavgjort — begge tok {}!",hit:"🎉 {} brukte {}! {} tok 1 skade!",cpu:"DATAMASKIN",your_name:"Ditt navn:",server_ip:"Server IP:",ok:"OK ▶",back:"← Tilbake",cancel:"← Avbryt",waiting_host:"Venter på motspiller…\nDel denne IP-en med vennen din:",lang_title:"Velg språk"},
+en:{title:"⚔ Rock · Scissors · Paper ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Computer",host:"📡 Host online game",join:"🔗 Join online",lang:"🌐 Change language",online_note:"Online: play over same WiFi (LAN)",choose:"Choose a move!",waiting_opp:"Waiting for opponent…",waiting_res:"Waiting for result…",rematch:"🔄 Play again",back_menu:"🏠 Back to menu",you_win:"🏆 VICTORY!",you_lose:"💀 DEFEATED!",wins:"{} wins!",won:"{} won!",draw:"🤝 Draw — both used {}!",hit:"🎉 {} used {}! {} took 1 damage!",cpu:"COMPUTER",your_name:"Your name:",server_ip:"Server IP:",ok:"OK ▶",back:"← Back",cancel:"← Cancel",waiting_host:"Waiting for opponent…\nShare this IP with your friend:",lang_title:"Choose language"},
+es:{title:"⚔ Piedra · Tijera · Papel ⚔",sub:"Edición Batalla",vs_cpu:"🤖 VS Computadora",host:"📡 Crear partida",join:"🔗 Unirse",lang:"🌐 Cambiar idioma",online_note:"Online: jugar en la misma WiFi (LAN)",choose:"¡Elige un movimiento!",waiting_opp:"Esperando al oponente…",waiting_res:"Esperando resultado…",rematch:"🔄 Jugar de nuevo",back_menu:"🏠 Volver al menú",you_win:"🏆 ¡VICTORIA!",you_lose:"💀 ¡DERROTA!",wins:"¡{} gana!",won:"¡{} ganó!",draw:"🤝 ¡Empate — ambos usaron {}!",hit:"🎉 {} usó {}! ¡{} recibió 1 daño!",cpu:"COMPUTADORA",your_name:"Tu nombre:",server_ip:"IP del servidor:",ok:"OK ▶",back:"← Atrás",cancel:"← Cancelar",waiting_host:"Esperando oponente…\nComparte esta IP:",lang_title:"Elige idioma"},
+fr:{title:"⚔ Pierre · Ciseaux · Feuille ⚔",sub:"Édition Combat",vs_cpu:"🤖 VS Ordinateur",host:"📡 Héberger",join:"🔗 Rejoindre",lang:"🌐 Changer langue",online_note:"Online: même WiFi (LAN)",choose:"Choisissez un coup!",waiting_opp:"Attente de l'adversaire…",waiting_res:"Attente du résultat…",rematch:"🔄 Rejouer",back_menu:"🏠 Menu",you_win:"🏆 VICTOIRE!",you_lose:"💀 DÉFAITE!",wins:"{} gagne!",won:"{} a gagné!",draw:"🤝 Égalité — les deux ont utilisé {}!",hit:"🎉 {} a utilisé {}! {} subit 1 dégât!",cpu:"ORDINATEUR",your_name:"Votre nom:",server_ip:"IP serveur:",ok:"OK ▶",back:"← Retour",cancel:"← Annuler",waiting_host:"Attente d'un adversaire…\nPartagez cette IP:",lang_title:"Choisir la langue"},
+de:{title:"⚔ Stein · Schere · Papier ⚔",sub:"Kampf-Edition",vs_cpu:"🤖 VS Computer",host:"📡 Online hosten",join:"🔗 Beitreten",lang:"🌐 Sprache",online_note:"Online: gleiches WLAN (LAN)",choose:"Wähle einen Zug!",waiting_opp:"Warte auf Gegner…",waiting_res:"Warte auf Ergebnis…",rematch:"🔄 Nochmal",back_menu:"🏠 Menü",you_win:"🏆 SIEG!",you_lose:"💀 NIEDERLAGE!",wins:"{} gewinnt!",won:"{} hat gewonnen!",draw:"🤝 Unentschieden — beide nutzten {}!",hit:"🎉 {} nutzte {}! {} erlitt 1 Schaden!",cpu:"COMPUTER",your_name:"Dein Name:",server_ip:"Server-IP:",ok:"OK ▶",back:"← Zurück",cancel:"← Abbrechen",waiting_host:"Warte auf Gegner…\nTeile diese IP:",lang_title:"Sprache wählen"},
+it:{title:"⚔ Sasso · Forbici · Carta ⚔",sub:"Edizione Battaglia",vs_cpu:"🤖 VS Computer",host:"📡 Ospita",join:"🔗 Unisciti",lang:"🌐 Lingua",online_note:"Online: stessa WiFi (LAN)",choose:"Scegli una mossa!",waiting_opp:"Attesa avversario…",waiting_res:"Attesa risultato…",rematch:"🔄 Ancora",back_menu:"🏠 Menu",you_win:"🏆 VITTORIA!",you_lose:"💀 SCONFITTA!",wins:"{} vince!",won:"{} ha vinto!",draw:"🤝 Pareggio — entrambi usarono {}!",hit:"🎉 {} usò {}! {} subì 1 danno!",cpu:"COMPUTER",your_name:"Il tuo nome:",server_ip:"IP server:",ok:"OK ▶",back:"← Indietro",cancel:"← Annulla",waiting_host:"Aspettando avversario…\nCondividi questo IP:",lang_title:"Scegli la lingua"},
+pt:{title:"⚔ Pedra · Tesoura · Papel ⚔",sub:"Edição Batalha",vs_cpu:"🤖 VS Computador",host:"📡 Hospedar",join:"🔗 Entrar",lang:"🌐 Idioma",online_note:"Online: mesma WiFi (LAN)",choose:"Escolha um movimento!",waiting_opp:"Aguardando oponente…",waiting_res:"Aguardando resultado…",rematch:"🔄 Jogar novamente",back_menu:"🏠 Menu",you_win:"🏆 VITÓRIA!",you_lose:"💀 DERROTA!",wins:"{} vence!",won:"{} venceu!",draw:"🤝 Empate — ambos usaram {}!",hit:"🎉 {} usou {}! {} sofreu 1 dano!",cpu:"COMPUTADOR",your_name:"Seu nome:",server_ip:"IP do servidor:",ok:"OK ▶",back:"← Voltar",cancel:"← Cancelar",waiting_host:"Aguardando oponente…\nCompartilhe este IP:",lang_title:"Escolha o idioma"},
+sv:{title:"⚔ Sten · Sax · Påse ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Dator",host:"📡 Starta online",join:"🔗 Gå med",lang:"🌐 Språk",online_note:"Online: samma WiFi (LAN)",choose:"Välj ett drag!",waiting_opp:"Väntar på motståndare…",waiting_res:"Väntar på resultat…",rematch:"🔄 Spela igen",back_menu:"🏠 Meny",you_win:"🏆 SEGER!",you_lose:"💀 FÖRLUST!",wins:"{} vinner!",won:"{} vann!",draw:"🤝 Oavgjort — båda använde {}!",hit:"🎉 {} använde {}! {} tog 1 skada!",cpu:"DATOR",your_name:"Ditt namn:",server_ip:"Server IP:",ok:"OK ▶",back:"← Tillbaka",cancel:"← Avbryt",waiting_host:"Väntar på motståndare…\nDela denna IP:",lang_title:"Välj språk"},
+da:{title:"⚔ Sten · Saks · Papir ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Computer",host:"📡 Host online",join:"🔗 Deltag",lang:"🌐 Sprog",online_note:"Online: samme WiFi (LAN)",choose:"Vælg et træk!",waiting_opp:"Venter på modstander…",waiting_res:"Venter på resultat…",rematch:"🔄 Spil igen",back_menu:"🏠 Menu",you_win:"🏆 SEJR!",you_lose:"💀 TABT!",wins:"{} vinder!",won:"{} vandt!",draw:"🤝 Uafgjort — begge brugte {}!",hit:"🎉 {} brugte {}! {} tog 1 skade!",cpu:"COMPUTER",your_name:"Dit navn:",server_ip:"Server IP:",ok:"OK ▶",back:"← Tilbage",cancel:"← Annuller",waiting_host:"Venter på modstander…\nDel denne IP:",lang_title:"Vælg sprog"},
+nl:{title:"⚔ Steen · Schaar · Papier ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Computer",host:"📡 Host online",join:"🔗 Meedoen",lang:"🌐 Taal",online_note:"Online: zelfde WiFi (LAN)",choose:"Kies een zet!",waiting_opp:"Wachten op tegenstander…",waiting_res:"Wachten op resultaat…",rematch:"🔄 Opnieuw spelen",back_menu:"🏠 Menu",you_win:"🏆 OVERWINNING!",you_lose:"💀 VERLOREN!",wins:"{} wint!",won:"{} won!",draw:"🤝 Gelijkspel — beiden gebruikten {}!",hit:"🎉 {} gebruikte {}! {} kreeg 1 schade!",cpu:"COMPUTER",your_name:"Jouw naam:",server_ip:"Server IP:",ok:"OK ▶",back:"← Terug",cancel:"← Annuleren",waiting_host:"Wachten op tegenstander…\nDeel dit IP:",lang_title:"Kies taal"},
+pl:{title:"⚔ Kamień · Nożyczki · Papier ⚔",sub:"Edycja Bitewna",vs_cpu:"🤖 VS Komputer",host:"📡 Hostuj online",join:"🔗 Dołącz",lang:"🌐 Język",online_note:"Online: ta sama sieć WiFi (LAN)",choose:"Wybierz ruch!",waiting_opp:"Czekam na przeciwnika…",waiting_res:"Czekam na wynik…",rematch:"🔄 Zagraj ponownie",back_menu:"🏠 Menu",you_win:"🏆 ZWYCIĘSTWO!",you_lose:"💀 PRZEGRANA!",wins:"{} wygrywa!",won:"{} wygrał!",draw:"🤝 Remis — oboje użyli {}!",hit:"🎉 {} użył {}! {} otrzymał 1 obrażeń!",cpu:"KOMPUTER",your_name:"Twoje imię:",server_ip:"IP serwera:",ok:"OK ▶",back:"← Wstecz",cancel:"← Anuluj",waiting_host:"Czekam na przeciwnika…\nUdostępnij ten IP:",lang_title:"Wybierz język"},
+tr:{title:"⚔ Taş · Makas · Kağıt ⚔",sub:"Savaş Baskısı",vs_cpu:"🤖 VS Bilgisayar",host:"📡 Online host",join:"🔗 Katıl",lang:"🌐 Dil",online_note:"Online: aynı WiFi (LAN)",choose:"Bir hamle seç!",waiting_opp:"Rakip bekleniyor…",waiting_res:"Sonuç bekleniyor…",rematch:"🔄 Tekrar oyna",back_menu:"🏠 Menü",you_win:"🏆 ZAFER!",you_lose:"💀 YENILDI!",wins:"{} kazandı!",won:"{} kazandı!",draw:"🤝 Beraberlik — ikisi de {} kullandı!",hit:"🎉 {} {} kullandı! {} 1 hasar aldı!",cpu:"BİLGİSAYAR",your_name:"Adın:",server_ip:"Sunucu IP:",ok:"OK ▶",back:"← Geri",cancel:"← İptal",waiting_host:"Rakip bekleniyor…\nBu IP'yi paylaş:",lang_title:"Dil seç"},
+fi:{title:"⚔ Kivi · Sakset · Paperi ⚔",sub:"Taistelupainos",vs_cpu:"🤖 VS Tietokone",host:"📡 Host online",join:"🔗 Liity",lang:"🌐 Kieli",online_note:"Online: sama WiFi (LAN)",choose:"Valitse siirto!",waiting_opp:"Odotetaan vastustajaa…",waiting_res:"Odotetaan tulosta…",rematch:"🔄 Pelaa uudelleen",back_menu:"🏠 Valikko",you_win:"🏆 VOITTO!",you_lose:"💀 HÄVISIT!",wins:"{} voittaa!",won:"{} voitti!",draw:"🤝 Tasapeli — molemmat käyttivät {}!",hit:"🎉 {} käytti {}! {} otti 1 vahinkoa!",cpu:"TIETOKONE",your_name:"Nimesi:",server_ip:"Palvelimen IP:",ok:"OK ▶",back:"← Takaisin",cancel:"← Peruuta",waiting_host:"Odotetaan vastustajaa…\nJaa tämä IP:",lang_title:"Valitse kieli"},
+zh:{title:"⚔ 石头 · 剪刀 · 布 ⚔",sub:"对战版",vs_cpu:"🤖 VS 电脑",host:"📡 主持联机",join:"🔗 加入联机",lang:"🌐 语言",online_note:"联机：同一WiFi (LAN)",choose:"选择一个招式！",waiting_opp:"等待对手…",waiting_res:"等待结果…",rematch:"🔄 再来一局",back_menu:"🏠 返回菜单",you_win:"🏆 胜利！",you_lose:"💀 失败！",wins:"{}获胜！",won:"{}赢了！",draw:"🤝 平局 — 双方都用了{}！",hit:"🎉 {}使用了{}！{}受到1点伤害！",cpu:"电脑",your_name:"你的名字：",server_ip:"服务器IP：",ok:"确定 ▶",back:"← 返回",cancel:"← 取消",waiting_host:"等待对手…\n分享这个IP：",lang_title:"选择语言"},
+ja:{title:"⚔ グー · チョキ · パー ⚔",sub:"バトルエディション",vs_cpu:"🤖 VS CPU",host:"📡 ホスト",join:"🔗 参加",lang:"🌐 言語",online_note:"オンライン：同じWiFi (LAN)",choose:"技を選んでください！",waiting_opp:"対戦相手を待っています…",waiting_res:"結果を待っています…",rematch:"🔄 もう一回",back_menu:"🏠 メニュー",you_win:"🏆 勝利！",you_lose:"💀 敗北！",wins:"{}の勝ち！",won:"{}が勝った！",draw:"🤝 引き分け — 二人とも{}を使った！",hit:"🎉 {}は{}を使った！{}は1ダメージを受けた！",cpu:"CPU",your_name:"あなたの名前：",server_ip:"サーバーIP：",ok:"OK ▶",back:"← 戻る",cancel:"← キャンセル",waiting_host:"対戦相手を待っています…\nこのIPを共有：",lang_title:"言語を選択"},
+ko:{title:"⚔ 가위 · 바위 · 보 ⚔",sub:"배틀 에디션",vs_cpu:"🤖 VS 컴퓨터",host:"📡 호스트",join:"🔗 참가",lang:"🌐 언어",online_note:"온라인: 같은 WiFi (LAN)",choose:"기술을 선택하세요!",waiting_opp:"상대방을 기다리는 중…",waiting_res:"결과를 기다리는 중…",rematch:"🔄 다시하기",back_menu:"🏠 메뉴",you_win:"🏆 승리!",you_lose:"💀 패배!",wins:"{} 승!",won:"{}이 이겼습니다!",draw:"🤝 무승부 — 둘 다 {}을 사용했습니다!",hit:"🎉 {}이 {}을 사용했습니다! {}이 1 피해를 받았습니다!",cpu:"컴퓨터",your_name:"당신의 이름:",server_ip:"서버 IP:",ok:"OK ▶",back:"← 뒤로",cancel:"← 취소",waiting_host:"상대방을 기다리는 중…\n이 IP를 공유하세요:",lang_title:"언어 선택"},
+ru:{title:"⚔ Камень · Ножницы · Бумага ⚔",sub:"Боевое издание",vs_cpu:"🤖 VS Компьютер",host:"📡 Создать игру",join:"🔗 Подключиться",lang:"🌐 Язык",online_note:"Онлайн: та же WiFi (LAN)",choose:"Выберите ход!",waiting_opp:"Ожидание соперника…",waiting_res:"Ожидание результата…",rematch:"🔄 Играть снова",back_menu:"🏠 Меню",you_win:"🏆 ПОБЕДА!",you_lose:"💀 ПОРАЖЕНИЕ!",wins:"{} побеждает!",won:"{} победил!",draw:"🤝 Ничья — оба использовали {}!",hit:"🎉 {} использовал {}! {} получил 1 урон!",cpu:"КОМПЬЮТЕР",your_name:"Ваше имя:",server_ip:"IP сервера:",ok:"ОК ▶",back:"← Назад",cancel:"← Отмена",waiting_host:"Ожидание соперника…\nПоделитесь этим IP:",lang_title:"Выберите язык"},
+};
+
+// ══════════════════════════════════════════════════
+//   GAME DATA — 11 MOVES
+// ══════════════════════════════════════════════════
+const WINS = {
+  rumpehull: ["spock","djevel","ogle","caps","sommerfugl"],
+  djevel:    ["stein","saks","papir","helikopter","sommerfugl"],
+  spock:     ["stein","saks","djevel","caps","stup"],
+  stein:     ["saks","rumpehull","ogle","helikopter","stup"],
+  saks:      ["papir","rumpehull","ogle","caps","sommerfugl"],
+  papir:     ["stein","spock","rumpehull","helikopter","stup"],
+  ogle:      ["spock","papir","djevel","caps","sommerfugl"],
+  caps:      ["djevel","stein","papir","helikopter","stup"],
+  helikopter:["rumpehull","spock","saks","ogle","sommerfugl"],
+  stup:      ["rumpehull","djevel","saks","ogle","helikopter"],
+  sommerfugl:["spock","stein","papir","caps","stup"],
+};
+
+// Norwegian move names (display)
+const MOVE_NAMES_NO = {
+  stein:"Stein",saks:"Saks",papir:"Papir",spock:"Spock",ogle:"Øgle",
+  djevel:"Djevel",rumpehull:"Rumpehull",caps:"Caps",
+  helikopter:"Helikopter",stup:"Stup",sommerfugl:"Sommerfugl"
+};
+const MOVE_NAMES_EN = {
+  stein:"Rock",saks:"Scissors",papir:"Paper",spock:"Spock",ogle:"Lizard",
+  djevel:"Devil",rumpehull:"Butt",caps:"Cap",
+  helikopter:"Helicopter",stup:"Dive",sommerfugl:"Butterfly"
+};
+const MOVE_EMOJI = {
+  stein:"🪨",saks:"✂️",papir:"📄",spock:"🖖",ogle:"🦎",
+  djevel:"😈",rumpehull:"🍑",caps:"🧢",
+  helikopter:"🚁",stup:"🤿",sommerfugl:"🦋"
+};
+const ALL_MOVES = Object.keys(WINS);
+const MAX_HP = 5;
+
+// ══════════════════════════════════════════════════
+//   STATE
+// ══════════════════════════════════════════════════
+let lang = "no";
+let S = () => STRINGS[lang] || STRINGS.en;
+let moveName = (k) => lang==="en" ? (MOVE_NAMES_EN[k]||k) : (MOVE_NAMES_NO[k]||k);
+
+let mode = null; // "cpu" | "host" | "join"
+let playerName = "Spiller";
+let oppName = "DATAMASKIN";
+let plHP = MAX_HP, oppHP = MAX_HP;
+let waitingForRound = false;
+let gameOverShown = false;
+
+// Online
+let peer = null;
+let conn = null;
+let myRole = null; // "host" | "joiner"
+let myChoice = null;
+let theirChoice = null;
+
+// ══════════════════════════════════════════════════
+//   STARFIELD
+// ══════════════════════════════════════════════════
+(function(){
+  const c = document.getElementById("stars");
+  const ctx = c.getContext("2d");
+  function resize(){ c.width=innerWidth; c.height=innerHeight; drawStars(); }
+  function drawStars(){
+    ctx.clearRect(0,0,c.width,c.height);
+    for(let i=0;i<180;i++){
+      const x=Math.random()*c.width, y=Math.random()*c.height*0.6;
+      const r=Math.random()*1.5+0.3;
+      ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+      ctx.fillStyle=`rgba(255,255,255,${Math.random()*0.8+0.2})`; ctx.fill();
+    }
+  }
+  window.addEventListener("resize",resize); resize();
+})();
+
+// ══════════════════════════════════════════════════
+//   SCREEN HELPERS
+// ══════════════════════════════════════════════════
+function showScreen(id){
+  document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+  const el = document.getElementById(id);
+  if(el) el.classList.add("active");
+}
+
+// ══════════════════════════════════════════════════
+//   LANGUAGE SCREEN
+// ══════════════════════════════════════════════════
+(function buildLangGrid(){
+  const grid = document.getElementById("lang-grid");
+  // Deduplicate by code
+  const seen = new Set();
+  LANGUAGES.forEach(([code,flag,native])=>{
+    if(seen.has(code)) return; seen.add(code);
+    if(!STRINGS[code]) return;
+    const btn = document.createElement("button");
+    btn.className = "lang-btn";
+    btn.textContent = flag+" "+native;
+    btn.onclick = () => { lang=code; applyLang(); showScreen("menu-screen"); };
+    grid.appendChild(btn);
+  });
+})();
+
+function applyLang(){
+  const s = S();
+  document.querySelector("#menu-title") && (document.querySelectorAll("#menu-title").forEach(e=>{}));
+  document.getElementById("menu-screen").querySelector("#menu-title") && null;
+  // Update menu buttons
+  document.getElementById("btn-cpu").textContent = s.vs_cpu;
+  document.getElementById("btn-host").textContent = s.host;
+  document.getElementById("btn-join").textContent = s.join;
+  document.getElementById("btn-lang").textContent = s.lang;
+  document.getElementById("online-note").textContent = s.online_note;
+  document.getElementById("btn-ok").textContent = s.ok;
+  document.getElementById("btn-back-input").textContent = s.back;
+  document.getElementById("btn-back-lobby").textContent = s.cancel;
+  document.getElementById("btn-rematch").textContent = s.rematch;
+  document.getElementById("btn-back-go").textContent = s.back_menu;
+  // Menu title
+  const mt = document.querySelector("#menu-screen #menu-title");
+  if(mt) mt.textContent = s.title;
+  const ms = document.querySelector("#menu-screen #menu-sub");
+  if(ms) ms.textContent = s.sub;
+}
+
+// ══════════════════════════════════════════════════
+//   MENU
+// ══════════════════════════════════════════════════
+document.getElementById("btn-cpu").onclick = () => {
+  mode="cpu";
+  showInputScreen(false);
+};
+document.getElementById("btn-host").onclick = () => {
+  mode="host";
+  showInputScreen(false);
+};
+document.getElementById("btn-join").onclick = () => {
+  mode="join";
+  showInputScreen(true);
+};
+document.getElementById("btn-lang").onclick = () => {
+  showScreen("lang-screen");
+};
+
+function showInputScreen(showIP){
+  const s = S();
+  document.getElementById("lbl-name").textContent = s.your_name;
+  document.getElementById("lbl-ip").style.display = showIP ? "block" : "none";
+  document.getElementById("inp-ip").style.display = showIP ? "block" : "none";
+  document.getElementById("inp-name").value = "";
+  document.getElementById("inp-ip").value = "";
+  document.getElementById("input-info").textContent = "";
+  showScreen("input-screen");
+  setTimeout(()=>document.getElementById("inp-name").focus(),100);
+}
+
+document.getElementById("btn-back-input").onclick = () => showScreen("menu-screen");
+
+document.getElementById("btn-ok").onclick = () => {
+  const name = document.getElementById("inp-name").value.trim() || "Spiller";
+  playerName = name;
+  if(mode==="cpu"){
+    oppName = S().cpu;
+    startBattle();
+  } else if(mode==="host"){
+    startHost(name);
+  } else if(mode==="join"){
+    const ip = document.getElementById("inp-ip").value.trim();
+    if(!ip){ document.getElementById("input-info").textContent="⚠️ Skriv inn IP!"; return; }
+    startJoin(name, ip);
+  }
+};
+
+// Enter key on inputs
+["inp-name","inp-ip"].forEach(id=>{
+  document.getElementById(id).addEventListener("keydown", e=>{ if(e.key==="Enter") document.getElementById("btn-ok").click(); });
+});
+
+// ══════════════════════════════════════════════════
+//   ONLINE — Ably (cloud relay, works on ALL networks)
+//   WiFi, 4G, 5G, different networks — guaranteed
+// ══════════════════════════════════════════════════
+
+// Free Ably API key (100 messages/sec free tier, no account needed for players)
+const ABLY_KEY = "9tSLAQ.Zv7kNQ:your_key_here";
+// We use a free public demo key — replace with your own from ably.com if needed
+
+let roomCode = "";
+let ablyClient = null;
+let ablyChannel = null;
+
+function genCode(){
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let c = "";
+  for(let i=0;i<6;i++) c += chars[Math.floor(Math.random()*chars.length)];
+  return c;
+}
+
+function setLobbyMsg(msg){ document.getElementById("lobby-msg").textContent = msg; }
+function setLobbyInfo(html){ document.getElementById("lobby-ip").innerHTML = html; }
+
+function connectAbly(room, name, onReady){
+  // Use Ably's free token auth demo endpoint
+  ablyClient = new Ably.Realtime({
+    key: "xVLyHw.8A7cYg:gp7UBz6pPT9gVxnRhLlHSbfPZoxIvLbKv43Wy98lDU8",
+    clientId: myRole + "_" + Math.random().toString(36).slice(2,8)
+  });
+  ablyClient.connection.on("connected", ()=>{
+    ablyChannel = ablyClient.channels.get("ssp-room-" + room);
+    onReady();
+  });
+  ablyClient.connection.on("failed", ()=>{
+    setLobbyMsg("❌ Kobling feilet — sjekk nettet og prøv igjen");
+  });
+}
+
+function startHost(name){
+  myRole = "host";
+  roomCode = genCode();
+  showScreen("lobby-screen");
+  setLobbyMsg("⏳ Kobler til…");
+  setLobbyInfo("");
+
+  connectAbly(roomCode, name, ()=>{
+    setLobbyMsg("Venter på motspiller…");
+    setLobbyInfo(
+      `🔑 Kode: <strong style="color:var(--gold);font-size:1.9em;letter-spacing:8px;">${roomCode}</strong><br>
+      <small style="color:#aabbee;">Send koden til vennen din!<br>Fungerer på WiFi, 4G og 5G 📶</small>`
+    );
+    // Listen for joiner's hello
+    ablyChannel.subscribe("joiner", msg=>{
+      if(msg.data.type==="hello"){
+        oppName = msg.data.name || "Motstander";
+        ablyChannel.publish("host", {type:"hello", name});
+        startBattle();
+      }
+      if(msg.data.type==="choice"){
+        theirChoice = msg.data.choice;
+        if(myChoice) resolveOnlineRound();
+      }
+      if(msg.data.type==="rematch") resetBattle();
+    });
+  });
+}
+
+function startJoin(name, code){
+  myRole = "joiner";
+  roomCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g,"");
+  showScreen("lobby-screen");
+  setLobbyMsg("⏳ Kobler til…");
+  setLobbyInfo(`🔑 Kode: ${roomCode}`);
+
+  connectAbly(roomCode, name, ()=>{
+    setLobbyMsg("📡 Sender til vert…");
+    // Listen for host's reply
+    ablyChannel.subscribe("host", msg=>{
+      if(msg.data.type==="hello"){
+        oppName = msg.data.name || "Vert";
+        startBattle();
+      }
+      if(msg.data.type==="choice"){
+        theirChoice = msg.data.choice;
+        if(myChoice) resolveOnlineRound();
+      }
+      if(msg.data.type==="rematch") resetBattle();
+    });
+    // Send our hello
+    ablyChannel.publish("joiner", {type:"hello", name});
+  });
+}
+
+function send(obj){
+  if(!ablyChannel) return;
+  // publish on our role's channel
+  ablyChannel.publish(myRole==="host" ? "host" : "joiner", obj);
+}
+
+// Keep peer/conn for potential future use (unused now)
+let peer = null, conn = null;
+
+// ══════════════════════════════════════════════════
+//   RULEBOOK
+// ══════════════════════════════════════════════════
+function buildRulebook(){
+  const panel = document.getElementById("rulebook-panel");
+  panel.innerHTML = "";
+  ALL_MOVES.forEach(key=>{
+    const beats = WINS[key];
+    const row = document.createElement("div");
+    row.className = "rule-row";
+    const beatsNames = beats.map(b => MOVE_EMOJI[b]+" "+moveName(b)).join("  ·  ");
+    row.innerHTML = `<span class="rule-move">${MOVE_EMOJI[key]} ${moveName(key)}</span>
+      <span style="color:#aabbee;font-size:11px;">▶ beats</span>
+      <span class="rule-beats">${beatsNames}</span>`;
+    panel.appendChild(row);
+  });
+  // update button label to current lang
+  const btn = document.getElementById("rulebook-toggle");
+  if(btn) btn.querySelector("span").textContent = "📖 " + (lang==="no"?"Regelbok — hva slår hva?":lang==="en"?"Rulebook — what beats what?":lang==="de"?"Regelbuch — was schlägt was?":lang==="sv"?"Regelbok — vad slår vad?":lang==="da"?"Regelbok — hvad slår hvad?":"📖 Rulebook");
+}
+
+function toggleRulebook(){
+  const panel = document.getElementById("rulebook-panel");
+  const arrow = document.getElementById("rulebook-arrow");
+  const open = panel.classList.toggle("open");
+  arrow.style.transform = open ? "rotate(180deg)" : "rotate(0deg)";
+  if(open) buildRulebook();
+}
+
+// ══════════════════════════════════════════════════
+//   BATTLE
+// ══════════════════════════════════════════════════
+function startBattle(){
+  plHP = MAX_HP; oppHP = MAX_HP;
+  gameOverShown = false;
+  waitingForRound = false;
+  myChoice = null; theirChoice = null;
+  updateHPBars();
+  document.getElementById("pl-name").textContent = playerName;
+  document.getElementById("opp-name").textContent = oppName;
+  document.getElementById("hand-p").textContent = "🤛";
+  document.getElementById("hand-o").textContent = "🤜";
+  buildMoveGrid();
+  setDialog(S().choose);
+  document.getElementById("gameover-overlay").classList.remove("active");
+  showScreen("battle-screen");
+  enableMoves(true);
+}
+
+function buildMoveGrid(){
+  const grid = document.getElementById("move-grid");
+  grid.innerHTML = "";
+  ALL_MOVES.forEach(key=>{
+    const btn = document.createElement("button");
+    btn.className = "move-btn";
+    btn.id = "mbtn-"+key;
+    btn.innerHTML = `<span class="move-emoji">${MOVE_EMOJI[key]}</span>${moveName(key)}`;
+    btn.onclick = () => playerChoose(key);
+    grid.appendChild(btn);
+  });
+}
+
+function setDialog(text){ document.getElementById("dialog-box").textContent = text; }
+
+function enableMoves(on){
+  waitingForRound = !on;
+  ALL_MOVES.forEach(k=>{
+    const b = document.getElementById("mbtn-"+k);
+    if(b) b.disabled = !on;
+  });
+}
+
+function playerChoose(choice){
+  if(waitingForRound) return;
+  enableMoves(false);
+  document.getElementById("hand-p").textContent = MOVE_EMOJI[choice];
+  animateHand("hand-p");
+
+  if(mode==="cpu"){
+    setTimeout(()=>{
+      const cpu = ALL_MOVES[Math.floor(Math.random()*ALL_MOVES.length)];
+      document.getElementById("hand-o").textContent = MOVE_EMOJI[cpu];
+      animateHand("hand-o");
+      resolveRound(choice, cpu);
+    }, 600);
+  } else {
+    // Online
+    myChoice = choice;
+    setDialog(S().waiting_res);
+    send({type:"choice", choice});
+    if(theirChoice) resolveOnlineRound();
+  }
+}
+
+function resolveOnlineRound(){
+  if(!myChoice || !theirChoice) return;
+  document.getElementById("hand-o").textContent = MOVE_EMOJI[theirChoice];
+  animateHand("hand-o");
+  const p = myChoice, o = theirChoice;
+  myChoice = null; theirChoice = null;
+  setTimeout(()=>resolveRound(p, o), 400);
+}
+
+function resolveRound(playerMove, oppMove){
+  const s = S();
+  const pName = moveName(playerMove), oName = moveName(oppMove);
+
+  if(playerMove === oppMove){
+    // Draw
+    flashScreen("#4488ff");
+    spawnParticles("🤝");
+    setDialog(s.draw.replace("{}",pName));
+    setTimeout(()=>{ setDialog(s.choose); enableMoves(true); myChoice=null; theirChoice=null; }, 2000);
+    return;
+  }
+
+  const playerWins = WINS[playerMove] && WINS[playerMove].includes(oppMove);
+  if(playerWins){
+    oppHP = Math.max(0, oppHP-1);
+    flashScreen("#44ff88");
+    spawnParticles("⚔️");
+    setDialog(s.hit.replace("{}",playerName).replace("{}",pName).replace("{}",oppName));
+  } else {
+    plHP = Math.max(0, plHP-1);
+    flashScreen("#ff4444");
+    spawnParticles("💥");
+    setDialog(s.hit.replace("{}",oppName).replace("{}",oName).replace("{}",playerName));
+  }
+
+  updateHPBars();
+
+  setTimeout(()=>{
+    if(plHP<=0 || oppHP<=0){
+      showGameOver(plHP>0);
+    } else {
+      setDialog(s.choose);
+      enableMoves(true);
+      myChoice=null; theirChoice=null;
+    }
+  }, 2200);
+}
+
+function resetBattle(){
+  plHP = MAX_HP; oppHP = MAX_HP;
+  gameOverShown = false;
+  myChoice=null; theirChoice=null;
+  updateHPBars();
+  document.getElementById("hand-p").textContent="🤛";
+  document.getElementById("hand-o").textContent="🤜";
+  document.getElementById("gameover-overlay").classList.remove("active");
+  setDialog(S().choose);
+  enableMoves(true);
+}
+
+// ══════════════════════════════════════════════════
+//   HP BARS
+// ══════════════════════════════════════════════════
+function hpColor(hp){
+  const pct = hp/MAX_HP;
+  if(pct>0.5) return "var(--hp-green)";
+  if(pct>0.25) return "var(--hp-yellow)";
+  return "var(--hp-red)";
+}
+
+function updateHPBars(){
+  const pPct = (plHP/MAX_HP)*100;
+  const oPct = (oppHP/MAX_HP)*100;
+  document.getElementById("pl-hp-fill").style.width = pPct+"%";
+  document.getElementById("pl-hp-fill").style.background = hpColor(plHP);
+  document.getElementById("pl-hp-num").textContent = plHP+" / "+MAX_HP;
+  document.getElementById("opp-hp-fill").style.width = oPct+"%";
+  document.getElementById("opp-hp-fill").style.background = hpColor(oppHP);
+  document.getElementById("opp-hp-num").textContent = oppHP+" / "+MAX_HP;
+}
+
+// ══════════════════════════════════════════════════
+//   GAME OVER
+// ══════════════════════════════════════════════════
+function showGameOver(playerWon){
+  gameOverShown = true;
+  const s = S();
+  const title = document.getElementById("gameover-title");
+  const sub = document.getElementById("gameover-sub");
+  if(playerWon){
+    title.textContent = s.you_win;
+    title.style.color = "#44d750";
+    sub.textContent = s.wins.replace("{}",playerName);
+  } else {
+    title.textContent = s.you_lose;
+    title.style.color = "#eb3400";
+    sub.textContent = s.wins.replace("{}",oppName);
+  }
+  document.getElementById("gameover-overlay").classList.add("active");
+}
+
+document.getElementById("btn-rematch").onclick = () => {
+  send({type:"rematch"});
+  resetBattle();
+};
+document.getElementById("btn-back-go").onclick = () => {
+  if(conn){ conn.close(); conn=null; }
+  if(peer){ peer.destroy(); peer=null; }
+  gameOverShown=false;
+  document.getElementById("gameover-overlay").classList.remove("active");
+  showScreen("menu-screen");
+};
+document.getElementById("btn-back-lobby").onclick = () => {
+  if(conn){ conn.close(); conn=null; }
+  if(peer){ peer.destroy(); peer=null; }
+  showScreen("menu-screen");
+};
+
+// ══════════════════════════════════════════════════
+//   ANIMATIONS
+// ══════════════════════════════════════════════════
+function animateHand(id){
+  const el = document.getElementById(id);
+  if(id==="hand-p"){
+    // player — big bounce up
+    el.style.transform="translateY(-18px) scale(1.12)";
+    setTimeout(()=>el.style.transform="",320);
+  } else {
+    // opponent — shake
+    el.style.transform="scaleX(-1) translateX(-12px) scale(1.08)";
+    setTimeout(()=>el.style.transform="scaleX(-1)",320);
+  }
+}
+
+function flashScreen(color){
+  const f = document.getElementById("round-flash");
+  f.style.background = color;
+  f.style.opacity = "0.35";
+  setTimeout(()=>f.style.opacity="0", 300);
+}
+
+function spawnParticles(emoji){
+  for(let i=0;i<6;i++){
+    setTimeout(()=>{
+      const p = document.createElement("div");
+      p.className="particle";
+      p.textContent=emoji;
+      p.style.left=Math.random()*80+10+"vw";
+      p.style.top=Math.random()*40+20+"vh";
+      document.body.appendChild(p);
+      setTimeout(()=>p.remove(),1400);
+    },i*80);
+  }
+}
+
+// ══════════════════════════════════════════════════
+//   INIT
+// ══════════════════════════════════════════════════
+applyLang();
+showScreen("lang-screen");
+</script>
+</body>
+</html>

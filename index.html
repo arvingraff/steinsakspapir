@@ -1,0 +1,2195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<title>Stein · Saks · Papir — Battle Edition</title>
+<!-- Ably for real-time multiplayer — works on WiFi, 4G, 5G, everywhere -->
+<script src="https://cdn.ably.com/lib/ably.min-2.js"></script>
+<style>
+  :root {
+    --hp-green:#44d750;--hp-yellow:#ebc800;--hp-red:#eb3400;
+    --box-bg:#f8f4d8;--box-bd:#503020;--box-dark:#342c24;
+    --btn:#1c2046;--btn-h:#3a4691;--btn-bd:#5862ac;
+    --gold:#ffc828;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{
+    height:100%;
+    /* prevent any bounce/scroll on iOS */
+    overflow:hidden;
+    position:fixed;width:100%;
+  }
+  body{
+    font-family:'Courier New',Courier,monospace;
+    background:#0a0a12;color:#f5f8ff;
+    height:100%;height:100dvh;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+  }
+
+  /* ── POKÉMON-STYLE BACKGROUND ── */
+  #bg{
+    position:fixed;inset:0;z-index:0;
+    /* Sky gradient top, grass bottom — like Gen 5 */
+    background:
+      linear-gradient(180deg,
+        #1a2a6e 0%, #2a4aaa 30%, #4a7ad4 48%,
+        #5a9a3a 50%, #3a7a1a 65%, #2a5a0a 80%, #1a3a06 100%
+      );
+  }
+  /* Dividing line between sky and grass */
+  #bg::after{
+    content:'';position:absolute;left:0;right:0;top:48%;height:4px;
+    background:linear-gradient(90deg,#2a5a10,#5ab030,#2a5a10);
+    box-shadow:0 0 18px #5ab03088;
+  }
+  #stars{position:fixed;inset:0;z-index:0;}
+
+  /* ── SCREENS ── */
+  .screen{
+    position:relative;z-index:1;
+    width:100%;
+    padding:6px 10px;
+    display:none;flex-direction:column;align-items:center;gap:6px;
+    height:100dvh;height:100vh;
+    justify-content:center;
+    overflow:hidden;
+  }
+  .screen.active{display:flex;}
+
+  /* ── BATTLE SCREEN — CSS grid, all rows always visible ── */
+  #battle-screen{
+    padding:4px 8px;
+    gap:0;
+    justify-content:flex-start;
+    overflow:hidden;
+    /* safe area insets for iPhone notch/home bar */
+    padding-top:max(4px, env(safe-area-inset-top));
+    padding-bottom:max(4px, env(safe-area-inset-bottom));
+    padding-left:max(8px, env(safe-area-inset-left));
+    padding-right:max(8px, env(safe-area-inset-right));
+    /* grid: opp-hp | arena | pl-hp | dialog | chat | rulebook | moves */
+    grid-template-rows:
+      auto          /* opp HP */
+      1fr           /* arena fills remaining */
+      auto          /* pl HP */
+      auto          /* dialog */
+      auto          /* chat */
+      auto          /* rulebook (always open) */
+      auto;         /* move grid */
+    align-items:stretch;
+    height:100dvh;height:100vh;
+    width:100%;
+  }
+  /* When active, switch from flex (base) to grid */
+  #battle-screen.active{display:grid;}
+  /* Grid children stretch full width — no max-width cap in battle */
+  #battle-screen > .combatant,
+  #battle-screen > #arena,
+  #battle-screen > #dialog-box,
+  #battle-screen > #chat-wrap,
+  #battle-screen > #rulebook-panel,
+  #battle-screen > #move-panel {
+    width:100%;
+    align-self:stretch;
+    justify-self:stretch;
+  }
+
+  /* ── LANG SCREEN ── */
+  #lang-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;width:100%;max-width:700px;}
+  .lang-btn{
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:10px;
+    color:#f5f8ff;padding:10px 6px;cursor:pointer;font-size:13px;
+    font-family:inherit;text-align:center;transition:background .15s,transform .1s;
+  }
+  .lang-btn:hover{background:var(--btn-h);transform:scale(1.04);}
+
+  /* ── MENU ── */
+  .menu-title{font-size:clamp(20px,4vw,46px);font-weight:bold;color:var(--gold);text-shadow:0 0 24px #ffc82888;text-align:center;letter-spacing:2px;}
+  #menu-sub{font-size:clamp(11px,2vw,18px);color:#8898cc;letter-spacing:4px;margin-top:-4px;}
+  .menu-btn{
+    width:100%;max-width:400px;
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:14px;
+    color:#f5f8ff;padding:14px 24px;cursor:pointer;font-size:17px;
+    font-family:inherit;font-weight:bold;text-align:center;
+    transition:background .15s,transform .1s;margin:3px 0;
+  }
+  .menu-btn:hover{background:var(--btn-h);transform:scale(1.03);}
+
+  /* ── MODE TOGGLE ── */
+  #mode-toggle-row{
+    display:flex;gap:8px;margin-bottom:6px;width:100%;max-width:400px;
+  }
+  .mode-pill{
+    flex:1;padding:9px 10px;border-radius:22px;
+    border:2px solid #3a3a6a;background:#1a1a2e;
+    color:#aabbee;font-size:14px;font-weight:bold;font-family:inherit;
+    cursor:pointer;transition:all .15s;
+  }
+  .mode-pill.active{
+    background:linear-gradient(135deg,#3d4fc4,#1f6feb);
+    border-color:#5878f0;color:#fff;
+    box-shadow:0 2px 10px rgba(63,111,235,.4);
+  }
+  .mode-pill:not(.active):hover{background:#242440;border-color:#5862ac;}
+
+  /* ── HP NAMEPLATES ── */
+  .combatant{width:100%;padding:3px 0;}
+  .nameplate{
+    display:flex;align-items:center;
+    background:var(--box-bg);border:3px solid var(--box-bd);
+    border-radius:10px;padding:5px 10px;
+  }
+  .nameplate .name{
+    font-size:clamp(11px,2.5vw,18px);font-weight:bold;color:var(--box-dark);
+    min-width:60px;max-width:30vw;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .hp-bar-wrap{display:flex;align-items:center;gap:5px;flex:1;margin-left:8px;}
+  .hp-label{font-size:11px;font-weight:bold;color:var(--box-dark);white-space:nowrap;}
+  .hp-track{flex:1;height:13px;background:#c8c0a8;border-radius:7px;border:2px solid var(--box-bd);overflow:hidden;min-width:60px;}
+  .hp-fill{height:100%;border-radius:5px;transition:width .5s,background .5s;}
+  .hp-num{font-size:11px;color:var(--box-dark);font-weight:bold;white-space:nowrap;}
+
+  /* ── ARENA ── */
+  #arena{
+    width:100%;
+    /* fills the 1fr grid row — min 110px so it's never crushed */
+    height:100%;
+    min-height:110px;
+    max-height:220px;
+    position:relative;overflow:hidden;
+    border-radius:14px;
+    background:
+      linear-gradient(180deg, #4a7ad4 0%, #6aaced 38%, #a8d0f0 50%,
+      #6ab840 52%, #4a9020 65%, #2a6010 100%);
+    border:3px solid #2a5a10;
+    box-shadow:0 4px 24px #00000066;
+  }
+  #arena::before{
+    content:'';position:absolute;left:0;right:0;top:50%;height:3px;
+    background:linear-gradient(90deg,transparent,#88dd4488,#ffffff44,#88dd4488,transparent);
+    z-index:1;
+  }
+  #plat-opp{position:absolute;bottom:46%;right:8%;width:28%;}
+  #plat-opp::after{
+    content:'';position:absolute;width:120%;height:22px;left:-10%;top:0;
+    background:radial-gradient(ellipse 100% 100% at 50% 50%,#7acc3088 0%,#4a8818aa 50%,transparent 100%);
+    border-radius:50%;transform:perspective(120px) rotateX(55deg);filter:blur(1px);
+  }
+  #plat-pl{position:absolute;bottom:6%;left:6%;width:36%;}
+  #plat-pl::after{
+    content:'';position:absolute;width:100%;height:30px;left:0;top:0;
+    background:radial-gradient(ellipse 100% 100% at 50% 50%,#7acc3099 0%,#3a7810bb 55%,transparent 100%);
+    border-radius:50%;transform:perspective(160px) rotateX(55deg);filter:blur(2px);
+  }
+
+  /* Hands */
+  #hand-o{
+    position:absolute;right:10%;bottom:46%;
+    font-size:clamp(36px,7vw,72px);
+    transform:scaleX(-1);
+    transform-origin:bottom center;
+    filter:drop-shadow(0 4px 8px #00000077);
+    z-index:3;line-height:1;
+  }
+  #hand-p{
+    position:absolute;left:6%;bottom:10%;
+    font-size:clamp(62px,13vw,130px);
+    transform-origin:bottom center;
+    filter:drop-shadow(0 8px 18px #00000088);
+    z-index:3;line-height:1;
+  }
+  #vs-badge{
+    position:absolute;top:44%;left:50%;transform:translate(-50%,-50%);
+    font-size:clamp(16px,3vw,28px);font-weight:bold;
+    color:var(--gold);text-shadow:0 0 16px #ffc82899,0 2px 4px #000;
+    z-index:4;
+  }
+  #arena-cloud1,#arena-cloud2{
+    position:absolute;top:8%;font-size:clamp(20px,4vw,36px);
+    opacity:0.35;z-index:2;animation:drift 18s linear infinite;
+  }
+  #arena-cloud1{left:-5%;}
+  #arena-cloud2{left:55%;animation-delay:-9s;}
+  @keyframes drift{0%{transform:translateX(0);}100%{transform:translateX(20px);}}
+
+  /* ── CLASH ANIMATION OVERLAY ── */
+  #clash-layer{
+    position:absolute;inset:0;z-index:10;
+    pointer-events:none;overflow:hidden;
+  }
+  /* Canvas for drawn effects */
+  #clash-canvas{
+    position:absolute;inset:0;width:100%;height:100%;
+    pointer-events:none;z-index:10;
+  }
+  /* Main clash emoji burst */
+  #clash-emoji{
+    position:absolute;top:50%;left:50%;
+    transform:translate(-50%,-50%) scale(0.2) rotate(-20deg);
+    font-size:clamp(42px,10vw,90px);
+    opacity:0;
+    filter:drop-shadow(0 0 20px #fff8) drop-shadow(0 0 40px #ffcc0088);
+    z-index:12;
+    white-space:nowrap;
+  }
+  #clash-emoji.boom{
+    animation:clashBoom 0.78s cubic-bezier(.12,.8,.2,1.2) forwards;
+  }
+  @keyframes clashBoom{
+    0%  {opacity:0;transform:translate(-50%,-50%) scale(0.1) rotate(-30deg);}
+    35% {opacity:1;transform:translate(-50%,-50%) scale(1.5) rotate(8deg);}
+    60% {opacity:1;transform:translate(-50%,-50%) scale(1.15) rotate(-3deg);}
+    85% {opacity:0.9;transform:translate(-50%,-50%) scale(1.2) rotate(2deg);}
+    100%{opacity:0;transform:translate(-50%,-50%) scale(2.0) rotate(5deg);}
+  }
+
+  /* ── SPECIAL SVG EFFECTS ── */
+  #svg-fx{
+    position:absolute;inset:0;width:100%;height:100%;
+    pointer-events:none;z-index:13;overflow:visible;
+  }
+  /* Scissors blades */
+  .scissors-blade{
+    transform-origin:50% 50%;
+    animation:none;
+  }
+  .scissors-blade.snip-top{animation:snipTop 0.55s ease-in-out forwards;}
+  .scissors-blade.snip-bot{animation:snipBot 0.55s ease-in-out forwards;}
+  @keyframes snipTop{
+    0%  {transform:rotate(0deg);}
+    40% {transform:rotate(-28deg);}
+    70% {transform:rotate(-5deg);}
+    100%{transform:rotate(-18deg);}
+  }
+  @keyframes snipBot{
+    0%  {transform:rotate(0deg);}
+    40% {transform:rotate(28deg);}
+    70% {transform:rotate(5deg);}
+    100%{transform:rotate(18deg);}
+  }
+  /* Paper cut line */
+  .cut-line{
+    stroke-dasharray:200;stroke-dashoffset:200;
+    animation:cutDraw 0.5s 0.35s ease forwards;
+  }
+  @keyframes cutDraw{
+    to{stroke-dashoffset:0;}
+  }
+  /* Impact star points */
+  .impact-star{
+    opacity:0;
+    animation:impactPop 0.4s ease forwards;
+  }
+  @keyframes impactPop{
+    0%  {opacity:0;transform:scale(0);}
+    40% {opacity:1;transform:scale(1.3);}
+    70% {opacity:1;transform:scale(0.9);}
+    100%{opacity:0;transform:scale(1.1);}
+  }
+  /* Rock crack lines */
+  .crack-line{
+    stroke-dasharray:80;stroke-dashoffset:80;
+    animation:crackGrow 0.35s ease forwards;
+  }
+  @keyframes crackGrow{to{stroke-dashoffset:0;}}
+  /* Fire burst */
+  .fire-spark{
+    opacity:0;
+    animation:sparkFly 0.6s ease-out forwards;
+  }
+  @keyframes sparkFly{
+    0%  {opacity:1;transform:translate(0,0) scale(1);}
+    100%{opacity:0;transform:translate(var(--tx),var(--ty)) scale(0.2);}
+  }
+  /* Paper wrap */
+  .paper-wrap{
+    opacity:0;
+    transform-origin:50% 50%;
+    animation:paperUnfold 0.55s ease-out forwards;
+  }
+  @keyframes paperUnfold{
+    0%  {opacity:0;transform:scale(0.3) rotate(-45deg);}
+    50% {opacity:1;transform:scale(1.1) rotate(5deg);}
+    80% {opacity:1;transform:scale(0.95) rotate(-2deg);}
+    100%{opacity:0.8;transform:scale(1) rotate(0deg);}
+  }
+  /* Shockwave ring */
+  .shockwave{
+    opacity:0;
+    transform-origin:50% 50%;
+    animation:shockRing 0.65s ease-out forwards;
+  }
+  @keyframes shockRing{
+    0%  {opacity:0.9;r:8;}
+    100%{opacity:0;r:55;}
+  }
+
+  /* Hand slam toward center */
+  @keyframes handSlam{
+    0%  {transform:translateX(0) scale(1);}
+    35% {transform:translateX(55%) scale(1.25) rotate(-12deg);}
+    60% {transform:translateX(42%) scale(1.1) rotate(-5deg);}
+    100%{transform:translateX(0) scale(1) rotate(0deg);}
+  }
+  @keyframes handSlamOpp{
+    0%  {transform:scaleX(-1) translateX(0) scale(1);}
+    35% {transform:scaleX(-1) translateX(-55%) scale(1.25) rotate(12deg);}
+    60% {transform:scaleX(-1) translateX(-42%) scale(1.1) rotate(5deg);}
+    100%{transform:scaleX(-1) translateX(0) scale(1) rotate(0deg);}
+  }
+  #hand-p.slamming{animation:handSlam 0.65s cubic-bezier(.2,.9,.3,1) forwards;}
+  #hand-o.slamming{animation:handSlamOpp 0.65s cubic-bezier(.2,.9,.3,1) forwards;}
+
+  /* Shake when hit */
+  @keyframes shakeHit{
+    0%  {transform:translateX(0);}
+    20% {transform:translateX(-12px);}
+    40% {transform:translateX(12px);}
+    60% {transform:translateX(-8px);}
+    80% {transform:translateX(8px);}
+    100%{transform:translateX(0);}
+  }
+  @keyframes shakeHitOpp{
+    0%  {transform:scaleX(-1) translateX(0);}
+    20% {transform:scaleX(-1) translateX(-12px);}
+    40% {transform:scaleX(-1) translateX(12px);}
+    60% {transform:scaleX(-1) translateX(-8px);}
+    80% {transform:scaleX(-1) translateX(8px);}
+    100%{transform:scaleX(-1) translateX(0);}
+  }
+  #hand-p.shaking{animation:shakeHit 0.48s ease both;}
+  #hand-o.shaking{animation:shakeHitOpp 0.48s ease both;}
+
+  /* Bounce in when chosen */
+  @keyframes handBounceIn{
+    0%  {transform:translateY(32px) scale(0.65);opacity:0;}
+    70% {transform:translateY(-7px) scale(1.07);opacity:1;}
+    100%{transform:translateY(0) scale(1);opacity:1;}
+  }
+  @keyframes handBounceInOpp{
+    0%  {transform:scaleX(-1) translateY(32px) scale(0.65);opacity:0;}
+    70% {transform:scaleX(-1) translateY(-7px) scale(1.07);opacity:1;}
+    100%{transform:scaleX(-1) translateY(0) scale(1);opacity:1;}
+  }
+  #hand-p.bouncing-in{animation:handBounceIn 0.4s cubic-bezier(.3,.9,.5,1) forwards;}
+  #hand-o.bouncing-in{animation:handBounceInOpp 0.4s cubic-bezier(.3,.9,.5,1) forwards;}
+
+  /* Defeat droop */
+  @keyframes droop{
+    0%{opacity:1;transform:translateY(0);}
+    100%{opacity:0.3;transform:translateY(26px);}
+  }
+  @keyframes droopOpp{
+    0%{opacity:1;transform:scaleX(-1) translateY(0);}
+    100%{opacity:0.3;transform:scaleX(-1) translateY(26px);}
+  }
+  #hand-p.defeated{animation:droop .55s ease forwards;}
+  #hand-o.defeated{animation:droopOpp .55s ease forwards;}
+
+  /* Victory golden glow */
+  @keyframes victoryPulse{
+    0%,100%{filter:drop-shadow(0 8px 18px #00000088);}
+    50%{filter:drop-shadow(0 0 34px #ffd700) drop-shadow(0 0 60px #ff8800);}
+  }
+  #hand-p.victorious{animation:victoryPulse 0.65s ease 3;}
+  #hand-o.victorious{animation:victoryPulse 0.65s ease 3;}
+
+  /* Winner bounce */
+  @keyframes winnerBounce{
+    0%,100%{transform:translateY(0) scale(1);}
+    30%{transform:translateY(-14px) scale(1.15);}
+    60%{transform:translateY(-5px) scale(1.05);}
+  }
+  @keyframes winnerBounceOpp{
+    0%,100%{transform:scaleX(-1) translateY(0) scale(1);}
+    30%{transform:scaleX(-1) translateY(-14px) scale(1.15);}
+    60%{transform:scaleX(-1) translateY(-5px) scale(1.05);}
+  }
+  #hand-p.winner-bounce{animation:winnerBounce 0.6s ease 2;}
+  #hand-o.winner-bounce{animation:winnerBounceOpp 0.6s ease 2;}
+
+  /* ── DIALOG BOX ── */
+  #dialog-box{
+    width:100%;
+    background:var(--box-bg);border:3px solid var(--box-bd);border-radius:12px;
+    padding:7px 12px;min-height:44px;
+    font-size:clamp(11px,1.8vw,16px);font-weight:bold;color:var(--box-dark);
+    line-height:1.4;position:relative;
+  }
+  #dialog-box::after{content:"▼";position:absolute;bottom:5px;right:10px;color:var(--box-bd);font-size:10px;animation:blink 1s infinite;}
+  @keyframes blink{0%,100%{opacity:1;}50%{opacity:0;}}
+
+  /* ── MOVE PANEL ── */
+  #move-panel{
+    width:100%;
+    background:var(--box-bg);border:3px solid var(--box-bd);border-radius:12px;
+    padding:6px;
+  }
+  #move-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;}
+  .move-btn{
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:8px;
+    color:#f5f8ff;padding:5px 2px;cursor:pointer;
+    font-size:clamp(9px,1.4vw,13px);
+    font-family:inherit;font-weight:bold;text-align:center;
+    transition:background .12s,transform .1s;line-height:1.2;
+  }
+  .move-btn:hover:not(:disabled){background:var(--btn-h);transform:scale(1.05);}
+  .move-btn:disabled{opacity:0.35;cursor:not-allowed;}
+  .move-emoji{font-size:clamp(14px,2.4vw,22px);display:block;margin-bottom:1px;}
+
+  /* ── GAME OVER ── */
+  #gameover-overlay{
+    position:fixed;inset:0;z-index:50;
+    display:none;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(0,0,0,0.78);
+    backdrop-filter:blur(4px);
+  }
+  #gameover-overlay.active{display:flex;}
+  #gameover-box{
+    background:var(--box-bg);border:5px solid var(--box-bd);border-radius:22px;
+    padding:36px 52px;text-align:center;max-width:480px;width:92%;
+    animation:popIn .35s cubic-bezier(.2,.9,.4,1.2) both;
+  }
+  @keyframes popIn{
+    0%{transform:scale(0.5);opacity:0;}
+    100%{transform:scale(1);opacity:1;}
+  }
+  #gameover-title{font-size:clamp(26px,6vw,50px);font-weight:bold;margin-bottom:10px;}
+  #gameover-sub{font-size:clamp(13px,2.5vw,19px);color:#555;margin-bottom:16px;}
+  .go-btn{
+    display:block;width:100%;margin:7px 0;
+    background:var(--btn);border:2px solid var(--btn-bd);border-radius:12px;
+    color:#f5f8ff;padding:13px;cursor:pointer;font-size:15px;
+    font-family:inherit;font-weight:bold;transition:background .15s;
+  }
+  .go-btn:hover{background:var(--btn-h);}
+
+  /* ── VIPPS DONATE ── */
+  #vipps-box{
+    margin-top:14px;padding:12px;
+    background:#fff;border-radius:14px;
+    border:2px solid #ff5b24;
+    display:flex;flex-direction:column;align-items:center;gap:6px;
+  }
+  #vipps-box img{width:110px;height:110px;border-radius:8px;display:none;}
+  #vipps-label{font-size:12px;color:#333;font-family:'Courier New',monospace;font-weight:bold;text-align:center;}
+  #vipps-btn{
+    display:inline-flex;align-items:center;gap:6px;
+    background:#ff5b24;color:#fff;border:none;border-radius:10px;
+    padding:8px 18px;font-size:14px;font-weight:bold;cursor:pointer;
+    font-family:'Courier New',monospace;text-decoration:none;
+  }
+  #vipps-btn:hover{background:#e04a18;}
+
+  /* ── RULEBOOK — always visible ── */
+  #rulebook-panel{
+    width:100%;
+    background:#1a0e38;border:2px solid #7a5aaa;border-radius:8px;
+    padding:6px 8px;
+    overflow-y:auto;
+    max-height:28vh;
+  }
+  .rule-row{
+    display:flex;align-items:center;gap:5px;
+    padding:3px 5px;border-radius:6px;margin-bottom:2px;
+    background:#ffffff08;font-size:clamp(9px,1.3vw,12px);flex-wrap:wrap;
+  }
+  .rule-move{font-weight:bold;color:#ffc828;min-width:80px;white-space:nowrap;}
+  .rule-beats{color:#44d750;font-size:10px;flex:1;}
+
+  /* ── CHAT ── */
+  #chat-wrap{
+    width:100%;
+    display:none;
+    flex-direction:column;
+    background:#0d0d1a;
+    border:2px solid #2a2a4a;
+    border-radius:14px;
+    overflow:hidden;
+  }
+  #chat-wrap.online{display:flex;}
+  #chat-messages{
+    flex:1;
+    overflow-y:auto;
+    padding:8px 10px;
+    display:flex;
+    flex-direction:column;
+    gap:6px;
+    max-height:120px;
+    min-height:60px;
+    scroll-behavior:smooth;
+  }
+  #chat-messages::-webkit-scrollbar{width:3px;}
+  #chat-messages::-webkit-scrollbar-thumb{background:#3a3a6a;border-radius:3px;}
+  .chat-bubble{
+    max-width:80%;
+    padding:7px 12px;
+    border-radius:18px;
+    font-size:clamp(12px,1.8vw,14px);
+    line-height:1.4;
+    word-break:break-word;
+    animation:bubblePop .15s cubic-bezier(.36,.07,.19,.97) both;
+    position:relative;
+  }
+  @keyframes bubblePop{
+    0%{transform:scale(0.8) translateY(4px);opacity:0;}
+    70%{transform:scale(1.04);}
+    100%{transform:scale(1) translateY(0);opacity:1;}
+  }
+  .chat-bubble.mine{
+    align-self:flex-end;
+    background:linear-gradient(135deg,#1f6feb,#0d4fc4);
+    color:#fff;
+    border-bottom-right-radius:5px;
+    box-shadow:0 2px 8px rgba(31,111,235,.35);
+  }
+  .chat-bubble.theirs{
+    align-self:flex-start;
+    background:#242440;
+    color:#e8eaf6;
+    border-bottom-left-radius:5px;
+    box-shadow:0 2px 8px rgba(0,0,0,.3);
+  }
+  .chat-bubble .chat-sender{
+    font-size:9px;opacity:0.55;margin-bottom:3px;display:block;letter-spacing:.3px;
+  }
+  #chat-input-row{
+    display:flex;gap:6px;padding:6px 8px;
+    border-top:1px solid #2a2a4a;background:#0a0a15;
+    align-items:center;
+  }
+  #chat-inp{
+    flex:1;background:#1a1a2e;border:1.5px solid #3a3a6a;border-radius:22px;
+    color:#f5f8ff;padding:8px 14px;font-size:14px;font-family:inherit;outline:none;
+    transition:border-color .15s;
+  }
+  #chat-inp:focus{border-color:#5862ac;}
+  #chat-send{
+    background:linear-gradient(135deg,#1f6feb,#0d4fc4);
+    border:none;border-radius:50%;
+    color:#fff;width:36px;height:36px;
+    cursor:pointer;font-size:16px;font-weight:bold;
+    display:flex;align-items:center;justify-content:center;
+    transition:transform .1s,box-shadow .1s;flex-shrink:0;
+    box-shadow:0 2px 8px rgba(31,111,235,.4);
+  }
+  #chat-send:active{transform:scale(0.9);}
+  .particle{position:fixed;pointer-events:none;z-index:45;font-size:22px;animation:pfloat 1.2s ease-out forwards;}
+  @keyframes pfloat{0%{opacity:1;transform:translateY(0) scale(1);}100%{opacity:0;transform:translateY(-110px) scale(0.3);}}
+  @keyframes mmPulse{0%,100%{opacity:1;transform:scale(1);}50%{opacity:0.4;transform:scale(0.8);}}
+
+  /* ── INPUT SCREEN ── */
+  #input-screen{gap:14px;}
+  .input-label{font-size:15px;font-weight:bold;color:#aabbee;align-self:flex-start;}
+  .text-input{
+    width:100%;max-width:400px;
+    background:#1c2046;border:2px solid var(--btn-bd);border-radius:10px;
+    color:#f5f8ff;padding:11px 15px;font-size:17px;font-family:inherit;outline:none;
+  }
+  .text-input:focus{border-color:var(--gold);}
+  #input-info{font-size:13px;color:#8898cc;text-align:center;}
+
+  /* ── LOBBY ── */
+  #lobby-screen{gap:14px;}
+  #lobby-msg{font-size:18px;color:var(--gold);text-align:center;white-space:pre-line;}
+
+  /* ── STATUS BAR ── */
+  #conn-status{
+    position:fixed;top:8px;right:12px;z-index:60;
+    font-size:11px;font-family:'Courier New',monospace;
+    padding:3px 10px;border-radius:20px;
+    background:#1c2046cc;border:1px solid #5862ac55;
+    color:#aabbee;display:none;
+  }
+
+  #battle-screen::-webkit-scrollbar{display:none;}
+
+  /* ── RESPONSIVE TWEAKS ── */
+  /* Wide screens: all 11 moves in one row */
+  @media(min-width:700px){
+    #move-grid{grid-template-columns:repeat(11,1fr);}
+  }
+  /* Mid-size: 6 columns */
+  @media(max-width:699px) and (min-width:480px){
+    #move-grid{grid-template-columns:repeat(6,1fr);}
+  }
+  /* Small phone: 4 columns */
+  @media(max-width:479px){
+    #move-grid{grid-template-columns:repeat(4,1fr);}
+    #lang-grid{grid-template-columns:repeat(3,1fr);}
+    .move-btn{padding:4px 2px;}
+    .nameplate{padding:4px 8px;}
+    #dialog-box{padding:5px 10px;min-height:36px;}
+  }
+  @media(max-width:360px){
+    #move-grid{grid-template-columns:repeat(4,1fr);}
+    #lang-grid{grid-template-columns:repeat(2,1fr);}
+    .move-emoji{font-size:13px;}
+  }
+</style>
+</head>
+<body>
+
+<div id="bg"></div>
+<canvas id="stars"></canvas>
+<div id="conn-status"></div>
+
+<!-- ══════════ LANGUAGE SCREEN ══════════ -->
+<div class="screen active" id="lang-screen">
+  <div class="menu-title" style="margin-bottom:8px;">🌐 Choose Language</div>
+  <div id="lang-grid"></div>
+</div>
+
+<!-- ══════════ MENU SCREEN ══════════ -->
+<div class="screen" id="menu-screen">
+  <div class="menu-title" id="menu-main-title">⚔ Stein · Saks · Papir ⚔</div>
+  <div id="menu-sub">BATTLE EDITION</div>
+  <div style="height:8px;"></div>
+  <!-- Mode toggle -->
+  <div id="mode-toggle-row">
+    <button class="mode-pill active" id="pill-normal" onclick="setMode(false)">⚔️ Normal</button>
+    <button class="mode-pill" id="pill-sd" onclick="setMode(true)">💀 Sudden Death</button>
+  </div>
+  <button class="menu-btn" id="btn-cpu">🤖 VS Datamaskin</button>
+  <button class="menu-btn" id="btn-matchmake" style="background:linear-gradient(135deg,#1a6b2a,#27a844);border-color:#2dce55;">🎮 Finn kamp (auto)</button>
+  <button class="menu-btn" id="btn-host">📡 Host online kamp</button>
+  <button class="menu-btn" id="btn-join">🔗 Bli med online</button>
+  <button class="menu-btn" id="btn-lang" style="opacity:0.7;font-size:14px;">🌐 Bytt språk</button>
+  <div style="margin-top:8px;font-size:12px;color:#aabbee;text-align:center;" id="online-note">
+    📶 Online fungerer på alle nett: WiFi, 4G, 5G
+  </div>
+</div>
+
+<!-- ══════════ MATCHMAKING LOBBY ══════════ -->
+<div class="screen" id="matchmake-screen">
+  <div class="menu-title" id="mm-title-text">🎮 Find match</div>
+  <div id="mm-msg" style="text-align:center;color:#aabbee;font-size:16px;margin:12px 0;"></div>
+  <div id="mm-dots" style="font-size:32px;letter-spacing:8px;animation:mmPulse 1s infinite;">⚡</div>
+  <button class="menu-btn" id="btn-cancel-mm" style="max-width:300px;opacity:0.6;font-size:14px;margin-top:20px;">← Cancel</button>
+</div>
+
+<!-- ══════════ NAME INPUT SCREEN ══════════ -->
+<div class="screen" id="input-screen">
+  <div class="menu-title">👤 Ditt navn</div>
+  <span class="input-label" id="lbl-name">Ditt navn:</span>
+  <input class="text-input" id="inp-name" type="text" maxlength="16" placeholder="Ditt navn"/>
+  <span class="input-label" id="lbl-code" style="display:none;">Kode fra verten:</span>
+  <input class="text-input" id="inp-code" type="text" placeholder="ABC123" style="display:none;text-transform:uppercase;letter-spacing:4px;font-size:22px;text-align:center;max-width:260px;"/>
+  <div id="input-info"></div>
+  <button class="menu-btn" id="btn-ok" style="max-width:300px;">OK ▶</button>
+  <button class="menu-btn" id="btn-back-input" style="max-width:300px;opacity:0.6;font-size:14px;">← Tilbake</button>
+</div>
+
+<!-- ══════════ LOBBY ══════════ -->
+<div class="screen" id="lobby-screen">
+  <div class="menu-title">📡 Online</div>
+  <div id="lobby-msg">Venter på motspiller…</div>
+  <div id="lobby-code"></div>
+  <button class="menu-btn" id="btn-back-lobby" style="max-width:300px;opacity:0.6;font-size:14px;">← Avbryt</button>
+</div>
+
+<!-- ══════════ BATTLE SCREEN ══════════ -->
+<div class="screen" id="battle-screen">
+
+  <!-- Opponent HP — top -->
+  <div class="combatant" style="margin-bottom:2px;">
+    <div class="nameplate">
+      <span class="name" id="opp-name">DATAMASKIN</span>
+      <div class="hp-bar-wrap">
+        <span class="hp-label">HP</span>
+        <div class="hp-track"><div class="hp-fill" id="opp-hp-fill" style="width:100%;background:var(--hp-green);"></div></div>
+        <span class="hp-num" id="opp-hp-num">5 / 5</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Arena -->
+  <div id="arena">
+    <div id="arena-cloud1">☁️</div>
+    <div id="arena-cloud2">☁️</div>
+    <div id="plat-opp"></div>
+    <div id="plat-pl"></div>
+    <div id="hand-o">🤜</div>
+    <div id="vs-badge">VS</div>
+    <div id="hand-p">🤛</div>
+    <!-- Clash animation layer -->
+    <div id="clash-layer">
+      <svg id="svg-fx" viewBox="0 0 400 200" preserveAspectRatio="xMidYMid meet"></svg>
+      <span id="clash-emoji"></span>
+    </div>
+  </div>
+
+  <!-- Player HP — below arena -->
+  <div class="combatant" style="margin-top:2px;">
+    <div class="nameplate">
+      <span class="name" id="pl-name">DU</span>
+      <div class="hp-bar-wrap">
+        <span class="hp-label">HP</span>
+        <div class="hp-track"><div class="hp-fill" id="pl-hp-fill" style="width:100%;background:var(--hp-green);"></div></div>
+        <span class="hp-num" id="pl-hp-num">5 / 5</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dialog -->
+  <div id="dialog-box">Velg et trekk!</div>
+
+  <!-- Chat (online only) -->
+  <div id="chat-wrap">
+    <div id="chat-messages"></div>
+    <div id="chat-input-row">
+      <input id="chat-inp" type="text" maxlength="80" placeholder="Skriv melding…" autocomplete="off"/>
+      <button id="chat-send">➤</button>
+    </div>
+  </div>
+
+  <!-- Rulebook — always open -->
+  <div id="rulebook-panel"></div>
+
+  <!-- Move panel -->
+  <div id="move-panel">
+    <div id="move-grid"></div>
+  </div>
+
+</div>
+
+<!-- ══════════ GAME OVER ══════════ -->
+<div id="gameover-overlay">
+  <div id="gameover-box">
+    <div id="gameover-title">🏆 SEIER!</div>
+    <div id="gameover-sub">Du vant!</div>
+    <button class="go-btn" id="btn-rematch">🔄 Spill igjen</button>
+    <button class="go-btn" id="btn-back-go">🏠 Tilbake til meny</button>
+    <!-- Vipps donate -->
+    <div id="vipps-box">
+      <div id="vipps-label">☕ Likte du spillet? Send en slant!</div>
+      <a id="vipps-btn" href="https://vipps.me/41247680" target="_blank" rel="noopener">
+        💸 Betal med Vipps
+      </a>
+    </div>
+  </div>
+</div>
+
+<div id="round-flash"></div>
+
+<script>
+// ══════════════════════════════════════════════════
+//   LOCALISATION
+// ══════════════════════════════════════════════════
+const LANGUAGES = [
+  ["no","🇳🇴","Norsk"],["en","🇬🇧","English"],["es","🇪🇸","Español"],
+  ["fr","🇫🇷","Français"],["de","🇩🇪","Deutsch"],["it","🇮🇹","Italiano"],
+  ["pt","🇧🇷","Português"],["ru","🇷🇺","Русский"],["zh","🇨🇳","中文"],
+  ["ja","🇯🇵","日本語"],["ko","🇰🇷","한국어"],["tr","🇹🇷","Türkçe"],
+  ["pl","🇵🇱","Polski"],["nl","🇳🇱","Nederlands"],["sv","🇸🇪","Svenska"],
+  ["da","🇩🇰","Dansk"],["fi","🇫🇮","Suomi"],
+];
+
+const STRINGS = {
+no:{title:"⚔ Stein · Saks · Papir ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Datamaskin",matchmake:"🎮 Finn kamp (auto)",host:"📡 Host online kamp",join:"🔗 Bli med online",lang:"🌐 Bytt språk",online_note:"📶 Online fungerer på alle nett: WiFi, 4G, 5G",choose:"Velg et trekk!",waiting_opp:"Venter på motspilleren…",waiting_res:"Venter på resultat…",rematch:"🔄 Spill igjen",back_menu:"🏠 Tilbake til meny",you_win:"🏆 SEIER!",you_lose:"💀 TAPTE!",wins:"{} vinner!",draw:"🤝 Uavgjort — begge tok {}!",hit:"🎉 {} brukte {}! {} tok 1 skade!",cpu:"DATAMASKIN",your_name:"Ditt navn:",code_lbl:"Kode fra verten:",ok:"OK ▶",back:"← Tilbake",cancel:"← Avbryt",rulebook:"📖 Regelbok — hva slår hva?",lang_title:"Velg språk",pill_normal:"⚔️ Normal",pill_sd:"💀 Sudden Death",mm_title:"🎮 Finn kamp",mm_searching:"Søker etter ledig kamp…",mm_waiting:"⏳ Venter på motstander…",mm_found:"✅ Fant {}! Kobler til…",mm_creating:"🏠 Oppretter kamp, venter…",mm_cancel:"← Avbryt",mm_info:"Du blir automatisk matchet med neste ledig spiller!",mm_error:"❌ Feil. Sjekk nett og prøv igjen."},
+en:{title:"⚔ Rock · Scissors · Paper ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Computer",matchmake:"🎮 Find match (auto)",host:"📡 Host online game",join:"🔗 Join online",lang:"🌐 Change language",online_note:"📶 Online works on all networks: WiFi, 4G, 5G",choose:"Choose a move!",waiting_opp:"Waiting for opponent…",waiting_res:"Waiting for result…",rematch:"🔄 Play again",back_menu:"🏠 Back to menu",you_win:"🏆 VICTORY!",you_lose:"💀 DEFEATED!",wins:"{} wins!",draw:"🤝 Draw — both used {}!",hit:"🎉 {} used {}! {} took 1 damage!",cpu:"COMPUTER",your_name:"Your name:",code_lbl:"Code from host:",ok:"OK ▶",back:"← Back",cancel:"← Cancel",rulebook:"📖 Rulebook — what beats what?",lang_title:"Choose language",pill_normal:"⚔️ Normal",pill_sd:"💀 Sudden Death",mm_title:"🎮 Find match",mm_searching:"Searching for an open match…",mm_waiting:"⏳ Waiting for opponent…",mm_found:"✅ Found {}! Connecting…",mm_creating:"🏠 Creating match, waiting…",mm_cancel:"← Cancel",mm_info:"You'll be matched automatically with the next available player!",mm_error:"❌ Error. Check your connection and try again."},
+es:{title:"⚔ Piedra · Tijera · Papel ⚔",sub:"Edición Batalla",vs_cpu:"🤖 VS Computadora",matchmake:"🎮 Buscar partida (auto)",host:"📡 Crear partida",join:"🔗 Unirse",lang:"🌐 Cambiar idioma",online_note:"📶 Online funciona en todas las redes: WiFi, 4G, 5G",choose:"¡Elige un movimiento!",waiting_opp:"Esperando al oponente…",waiting_res:"Esperando resultado…",rematch:"🔄 Jugar de nuevo",back_menu:"🏠 Volver al menú",you_win:"🏆 ¡VICTORIA!",you_lose:"💀 ¡DERROTA!",wins:"¡{} gana!",draw:"🤝 ¡Empate — ambos usaron {}!",hit:"🎉 {} usó {}! ¡{} recibió 1 daño!",cpu:"COMPUTADORA",your_name:"Tu nombre:",code_lbl:"Código del anfitrión:",ok:"OK ▶",back:"← Atrás",cancel:"← Cancelar",rulebook:"📖 Reglas — ¿qué gana a qué?",lang_title:"Elige idioma",pill_normal:"⚔️ Normal",pill_sd:"💀 Muerte Súbita",mm_title:"🎮 Buscar partida",mm_searching:"Buscando partida disponible…",mm_waiting:"⏳ Esperando oponente…",mm_found:"✅ ¡Encontré a {}! Conectando…",mm_creating:"🏠 Creando partida, esperando…",mm_cancel:"← Cancelar",mm_info:"¡Serás emparejado automáticamente con el siguiente jugador disponible!",mm_error:"❌ Error. Verifica tu conexión e intenta de nuevo."},
+fr:{title:"⚔ Pierre · Ciseaux · Feuille ⚔",sub:"Édition Combat",vs_cpu:"🤖 VS Ordinateur",matchmake:"🎮 Trouver partie (auto)",host:"📡 Héberger",join:"🔗 Rejoindre",lang:"🌐 Changer langue",online_note:"📶 Online fonctionne sur tous les réseaux: WiFi, 4G, 5G",choose:"Choisissez un coup!",waiting_opp:"Attente de l'adversaire…",waiting_res:"Attente du résultat…",rematch:"🔄 Rejouer",back_menu:"🏠 Menu",you_win:"🏆 VICTOIRE!",you_lose:"💀 DÉFAITE!",wins:"{} gagne!",draw:"🤝 Égalité — les deux ont utilisé {}!",hit:"🎉 {} a utilisé {}! {} subit 1 dégât!",cpu:"ORDINATEUR",your_name:"Votre nom:",code_lbl:"Code de l'hôte:",ok:"OK ▶",back:"← Retour",cancel:"← Annuler",rulebook:"📖 Règles — qui bat qui?",lang_title:"Choisir la langue",pill_normal:"⚔️ Normal",pill_sd:"💀 Mort Subite",mm_title:"🎮 Trouver une partie",mm_searching:"Recherche d'une partie disponible…",mm_waiting:"⏳ En attente d'un adversaire…",mm_found:"✅ Trouvé {} ! Connexion…",mm_creating:"🏠 Création de la partie, attente…",mm_cancel:"← Annuler",mm_info:"Vous serez automatiquement mis en relation avec le prochain joueur disponible !",mm_error:"❌ Erreur. Vérifiez votre connexion et réessayez."},
+de:{title:"⚔ Stein · Schere · Papier ⚔",sub:"Kampf-Edition",vs_cpu:"🤖 VS Computer",matchmake:"🎮 Spiel finden (auto)",host:"📡 Online hosten",join:"🔗 Beitreten",lang:"🌐 Sprache",online_note:"📶 Online funktioniert in allen Netzen: WiFi, 4G, 5G",choose:"Wähle einen Zug!",waiting_opp:"Warte auf Gegner…",waiting_res:"Warte auf Ergebnis…",rematch:"🔄 Nochmal",back_menu:"🏠 Menü",you_win:"🏆 SIEG!",you_lose:"💀 NIEDERLAGE!",wins:"{} gewinnt!",draw:"🤝 Unentschieden — beide nutzten {}!",hit:"🎉 {} nutzte {}! {} erlitt 1 Schaden!",cpu:"COMPUTER",your_name:"Dein Name:",code_lbl:"Code vom Host:",ok:"OK ▶",back:"← Zurück",cancel:"← Abbrechen",rulebook:"📖 Regeln — was schlägt was?",lang_title:"Sprache wählen",pill_normal:"⚔️ Normal",pill_sd:"💀 Plötzlicher Tod",mm_title:"🎮 Spiel finden",mm_searching:"Suche nach verfügbarem Spiel…",mm_waiting:"⏳ Warte auf Gegner…",mm_found:"✅ {} gefunden! Verbinden…",mm_creating:"🏠 Erstelle Spiel, warte…",mm_cancel:"← Abbrechen",mm_info:"Du wirst automatisch mit dem nächsten verfügbaren Spieler zusammengebracht!",mm_error:"❌ Fehler. Überprüfe deine Verbindung und versuche es erneut."},
+it:{title:"⚔ Sasso · Forbici · Carta ⚔",sub:"Edizione Battaglia",vs_cpu:"🤖 VS Computer",matchmake:"🎮 Trova partita (auto)",host:"📡 Ospita",join:"🔗 Unisciti",lang:"🌐 Lingua",online_note:"📶 Online funziona su tutte le reti: WiFi, 4G, 5G",choose:"Scegli una mossa!",waiting_opp:"Attesa avversario…",waiting_res:"Attesa risultato…",rematch:"🔄 Ancora",back_menu:"🏠 Menu",you_win:"🏆 VITTORIA!",you_lose:"💀 SCONFITTA!",wins:"{} vince!",draw:"🤝 Pareggio — entrambi usarono {}!",hit:"🎉 {} usò {}! {} subì 1 danno!",cpu:"COMPUTER",your_name:"Il tuo nome:",code_lbl:"Codice dell'host:",ok:"OK ▶",back:"← Indietro",cancel:"← Annulla",rulebook:"📖 Regole — chi batte chi?",lang_title:"Scegli la lingua",pill_normal:"⚔️ Normale",pill_sd:"💀 Morte Improvvisa",mm_title:"🎮 Trova partita",mm_searching:"Ricerca partita disponibile…",mm_waiting:"⏳ In attesa di avversario…",mm_found:"✅ Trovato {}! Connessione…",mm_creating:"🏠 Creazione partita, attesa…",mm_cancel:"← Annulla",mm_info:"Sarai abbinato automaticamente al prossimo giocatore disponibile!",mm_error:"❌ Errore. Controlla la connessione e riprova."},
+pt:{title:"⚔ Pedra · Tesoura · Papel ⚔",sub:"Edição Batalha",vs_cpu:"🤖 VS Computador",matchmake:"🎮 Encontrar partida (auto)",host:"📡 Hospedar",join:"🔗 Entrar",lang:"🌐 Idioma",online_note:"📶 Online funciona em todas as redes: WiFi, 4G, 5G",choose:"Escolha um movimento!",waiting_opp:"Aguardando oponente…",waiting_res:"Aguardando resultado…",rematch:"🔄 Jogar novamente",back_menu:"🏠 Menu",you_win:"🏆 VITÓRIA!",you_lose:"💀 DERROTA!",wins:"{} vence!",draw:"🤝 Empate — ambos usaram {}!",hit:"🎉 {} usou {}! {} sofreu 1 dano!",cpu:"COMPUTADOR",your_name:"Seu nome:",code_lbl:"Código do host:",ok:"OK ▶",back:"← Voltar",cancel:"← Cancelar",rulebook:"📖 Regras — o que bate o quê?",lang_title:"Escolha o idioma",pill_normal:"⚔️ Normal",pill_sd:"💀 Morte Súbita",mm_title:"🎮 Encontrar partida",mm_searching:"Procurando partida disponível…",mm_waiting:"⏳ Aguardando oponente…",mm_found:"✅ Encontrei {}! Conectando…",mm_creating:"🏠 Criando partida, aguardando…",mm_cancel:"← Cancelar",mm_info:"Você será combinado automaticamente com o próximo jogador disponível!",mm_error:"❌ Erro. Verifique sua conexão e tente novamente."},
+sv:{title:"⚔ Sten · Sax · Påse ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Dator",matchmake:"🎮 Hitta match (auto)",host:"📡 Starta online",join:"🔗 Gå med",lang:"🌐 Språk",online_note:"📶 Online fungerar på alla nät: WiFi, 4G, 5G",choose:"Välj ett drag!",waiting_opp:"Väntar på motståndare…",waiting_res:"Väntar på resultat…",rematch:"🔄 Spela igen",back_menu:"🏠 Meny",you_win:"🏆 SEGER!",you_lose:"💀 FÖRLUST!",wins:"{} vinner!",draw:"🤝 Oavgjort — båda använde {}!",hit:"🎉 {} använde {}! {} tog 1 skada!",cpu:"DATOR",your_name:"Ditt namn:",code_lbl:"Kod från värden:",ok:"OK ▶",back:"← Tillbaka",cancel:"← Avbryt",rulebook:"📖 Regelbok — vad slår vad?",lang_title:"Välj språk",pill_normal:"⚔️ Normal",pill_sd:"💀 Sudden Death",mm_title:"🎮 Hitta match",mm_searching:"Söker efter ledig match…",mm_waiting:"⏳ Väntar på motståndare…",mm_found:"✅ Hittade {}! Ansluter…",mm_creating:"🏠 Skapar match, väntar…",mm_cancel:"← Avbryt",mm_info:"Du matchas automatiskt med nästa tillgängliga spelare!",mm_error:"❌ Fel. Kontrollera nätverket och försök igen."},
+da:{title:"⚔ Sten · Saks · Papir ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Computer",matchmake:"🎮 Find kamp (auto)",host:"📡 Host online",join:"🔗 Deltag",lang:"🌐 Sprog",online_note:"📶 Online virker på alle netværk: WiFi, 4G, 5G",choose:"Vælg et træk!",waiting_opp:"Venter på modstander…",waiting_res:"Venter på resultat…",rematch:"🔄 Spil igen",back_menu:"🏠 Menu",you_win:"🏆 SEJR!",you_lose:"💀 TABT!",wins:"{} vinder!",draw:"🤝 Uafgjort — begge brugte {}!",hit:"🎉 {} brugte {}! {} tog 1 skade!",cpu:"COMPUTER",your_name:"Dit navn:",code_lbl:"Kode fra verten:",ok:"OK ▶",back:"← Tilbage",cancel:"← Annuller",rulebook:"📖 Regelbok — hvad slår hvad?",lang_title:"Vælg sprog",pill_normal:"⚔️ Normal",pill_sd:"💀 Sudden Death",mm_title:"🎮 Find kamp",mm_searching:"Søger efter ledig kamp…",mm_waiting:"⏳ Venter på modstander…",mm_found:"✅ Fandt {}! Forbinder…",mm_creating:"🏠 Opretter kamp, venter…",mm_cancel:"← Annuller",mm_info:"Du matches automatisk med den næste ledige spiller!",mm_error:"❌ Fejl. Tjek netværket og prøv igen."},
+nl:{title:"⚔ Steen · Schaar · Papier ⚔",sub:"Battle Edition",vs_cpu:"🤖 VS Computer",matchmake:"🎮 Match vinden (auto)",host:"📡 Host online",join:"🔗 Meedoen",lang:"🌐 Taal",online_note:"📶 Online werkt op alle netwerken: WiFi, 4G, 5G",choose:"Kies een zet!",waiting_opp:"Wachten op tegenstander…",waiting_res:"Wachten op resultaat…",rematch:"🔄 Opnieuw spelen",back_menu:"🏠 Menu",you_win:"🏆 OVERWINNING!",you_lose:"💀 VERLOREN!",wins:"{} wint!",draw:"🤝 Gelijkspel — beiden gebruikten {}!",hit:"🎉 {} gebruikte {}! {} kreeg 1 schade!",cpu:"COMPUTER",your_name:"Jouw naam:",code_lbl:"Code van de host:",ok:"OK ▶",back:"← Terug",cancel:"← Annuleren",rulebook:"📖 Regelboek — wat wint van wat?",lang_title:"Kies taal",pill_normal:"⚔️ Normaal",pill_sd:"💀 Plotselinge Dood",mm_title:"🎮 Match vinden",mm_searching:"Zoeken naar beschikbare match…",mm_waiting:"⏳ Wachten op tegenstander…",mm_found:"✅ {} gevonden! Verbinden…",mm_creating:"🏠 Match aanmaken, wachten…",mm_cancel:"← Annuleren",mm_info:"Je wordt automatisch gekoppeld aan de volgende beschikbare speler!",mm_error:"❌ Fout. Controleer je verbinding en probeer het opnieuw."},
+pl:{title:"⚔ Kamień · Nożyczki · Papier ⚔",sub:"Edycja Bitewna",vs_cpu:"🤖 VS Komputer",matchmake:"🎮 Znajdź mecz (auto)",host:"📡 Hostuj online",join:"🔗 Dołącz",lang:"🌐 Język",online_note:"📶 Online działa na wszystkich sieciach: WiFi, 4G, 5G",choose:"Wybierz ruch!",waiting_opp:"Czekam na przeciwnika…",waiting_res:"Czekam na wynik…",rematch:"🔄 Zagraj ponownie",back_menu:"🏠 Menu",you_win:"🏆 ZWYCIĘSTWO!",you_lose:"💀 PRZEGRANA!",wins:"{} wygrywa!",draw:"🤝 Remis — oboje użyli {}!",hit:"🎉 {} użył {}! {} otrzymał 1 obrażeń!",cpu:"KOMPUTER",your_name:"Twoje imię:",code_lbl:"Kod od hosta:",ok:"OK ▶",back:"← Wstecz",cancel:"← Anuluj",rulebook:"📖 Zasady — co bije co?",lang_title:"Wybierz język",pill_normal:"⚔️ Normalny",pill_sd:"💀 Nagła Śmierć",mm_title:"🎮 Znajdź mecz",mm_searching:"Szukam dostępnego meczu…",mm_waiting:"⏳ Czekam na przeciwnika…",mm_found:"✅ Znalazłem {}! Łączenie…",mm_creating:"🏠 Tworzę mecz, czekam…",mm_cancel:"← Anuluj",mm_info:"Zostaniesz automatycznie dopasowany do następnego dostępnego gracza!",mm_error:"❌ Błąd. Sprawdź połączenie i spróbuj ponownie."},
+tr:{title:"⚔ Taş · Makas · Kağıt ⚔",sub:"Savaş Baskısı",vs_cpu:"🤖 VS Bilgisayar",matchmake:"🎮 Maç bul (otomatik)",host:"📡 Online host",join:"🔗 Katıl",lang:"🌐 Dil",online_note:"📶 Online her ağda çalışır: WiFi, 4G, 5G",choose:"Bir hamle seç!",waiting_opp:"Rakip bekleniyor…",waiting_res:"Sonuç bekleniyor…",rematch:"🔄 Tekrar oyna",back_menu:"🏠 Menü",you_win:"🏆 ZAFER!",you_lose:"💀 YENİLDİ!",wins:"{} kazandı!",draw:"🤝 Beraberlik — ikisi de {} kullandı!",hit:"🎉 {} {} kullandı! {} 1 hasar aldı!",cpu:"BİLGİSAYAR",your_name:"Adın:",code_lbl:"Host kodu:",ok:"OK ▶",back:"← Geri",cancel:"← İptal",rulebook:"📖 Kurallar — ne neyi yener?",lang_title:"Dil seç",pill_normal:"⚔️ Normal",pill_sd:"💀 Ani Ölüm",mm_title:"🎮 Maç bul",mm_searching:"Uygun maç aranıyor…",mm_waiting:"⏳ Rakip bekleniyor…",mm_found:"✅ {} bulundu! Bağlanıyor…",mm_creating:"🏠 Maç oluşturuluyor, bekleniyor…",mm_cancel:"← İptal",mm_info:"Bir sonraki müsait oyuncuyla otomatik olarak eşleştirileceksiniz!",mm_error:"❌ Hata. Bağlantınızı kontrol edin ve tekrar deneyin."},
+fi:{title:"⚔ Kivi · Sakset · Paperi ⚔",sub:"Taistelupainos",vs_cpu:"🤖 VS Tietokone",matchmake:"🎮 Etsi ottelu (auto)",host:"📡 Host online",join:"🔗 Liity",lang:"🌐 Kieli",online_note:"📶 Online toimii kaikissa verkoissa: WiFi, 4G, 5G",choose:"Valitse siirto!",waiting_opp:"Odotetaan vastustajaa…",waiting_res:"Odotetaan tulosta…",rematch:"🔄 Pelaa uudelleen",back_menu:"🏠 Valikko",you_win:"🏆 VOITTO!",you_lose:"💀 HÄVISIT!",wins:"{} voittaa!",draw:"🤝 Tasapeli — molemmat käyttivät {}!",hit:"🎉 {} käytti {}! {} otti 1 vahinkoa!",cpu:"TIETOKONE",your_name:"Nimesi:",code_lbl:"Koodi hostilta:",ok:"OK ▶",back:"← Takaisin",cancel:"← Peruuta",rulebook:"📖 Säännöt — mikä voittaa minkä?",lang_title:"Valitse kieli",pill_normal:"⚔️ Normaali",pill_sd:"💀 Äkillinen Kuolema",mm_title:"🎮 Etsi ottelu",mm_searching:"Etsitään vapaata ottelua…",mm_waiting:"⏳ Odotetaan vastustajaa…",mm_found:"✅ Löysin {}! Yhdistetään…",mm_creating:"🏠 Luodaan ottelu, odotetaan…",mm_cancel:"← Peruuta",mm_info:"Sinut yhdistetään automaattisesti seuraavaan vapaaseen pelaajaan!",mm_error:"❌ Virhe. Tarkista yhteys ja yritä uudelleen."},
+zh:{title:"⚔ 石头 · 剪刀 · 布 ⚔",sub:"对战版",vs_cpu:"🤖 VS 电脑",matchmake:"🎮 自动匹配",host:"📡 主持联机",join:"🔗 加入联机",lang:"🌐 语言",online_note:"📶 联机在所有网络上均可使用：WiFi, 4G, 5G",choose:"选择一个招式！",waiting_opp:"等待对手…",waiting_res:"等待结果…",rematch:"🔄 再来一局",back_menu:"🏠 返回菜单",you_win:"🏆 胜利！",you_lose:"💀 失败！",wins:"{}获胜！",draw:"🤝 平局 — 双方都用了{}！",hit:"🎉 {}使用了{}！{}受到1点伤害！",cpu:"电脑",your_name:"你的名字：",code_lbl:"主机代码：",ok:"确定 ▶",back:"← 返回",cancel:"← 取消",rulebook:"📖 规则 — 什么克什么？",lang_title:"选择语言",pill_normal:"⚔️ 普通",pill_sd:"💀 突然死亡",mm_title:"🎮 自动匹配",mm_searching:"正在搜索可用对局…",mm_waiting:"⏳ 等待对手…",mm_found:"✅ 找到{}！连接中…",mm_creating:"🏠 创建对局，等待中…",mm_cancel:"← 取消",mm_info:"您将自动与下一位可用玩家匹配！",mm_error:"❌ 错误。请检查网络连接后重试。"},
+ja:{title:"⚔ グー · チョキ · パー ⚔",sub:"バトルエディション",vs_cpu:"🤖 VS CPU",matchmake:"🎮 対戦相手を探す (自動)",host:"📡 ホスト",join:"🔗 参加",lang:"🌐 言語",online_note:"📶 オンラインはすべてのネットで動作: WiFi, 4G, 5G",choose:"技を選んでください！",waiting_opp:"対戦相手を待っています…",waiting_res:"結果を待っています…",rematch:"🔄 もう一回",back_menu:"🏠 メニュー",you_win:"🏆 勝利！",you_lose:"💀 敗北！",wins:"{}の勝ち！",draw:"🤝 引き分け — 二人とも{}を使った！",hit:"🎉 {}は{}を使った！{}は1ダメージを受けた！",cpu:"CPU",your_name:"あなたの名前：",code_lbl:"ホストのコード：",ok:"OK ▶",back:"← 戻る",cancel:"← キャンセル",rulebook:"📖 ルール — 何が何に勝つ？",lang_title:"言語を選択",pill_normal:"⚔️ 通常",pill_sd:"💀 サドンデス",mm_title:"🎮 対戦相手を探す",mm_searching:"利用可能な対戦を検索中…",mm_waiting:"⏳ 対戦相手を待っています…",mm_found:"✅ {}を見つけました！接続中…",mm_creating:"🏠 対戦を作成中、待機中…",mm_cancel:"← キャンセル",mm_info:"次に利用可能なプレイヤーと自動的にマッチングされます！",mm_error:"❌ エラー。接続を確認してもう一度お試しください。"},
+ko:{title:"⚔ 가위 · 바위 · 보 ⚔",sub:"배틀 에디션",vs_cpu:"🤖 VS 컴퓨터",matchmake:"🎮 매치 찾기 (자동)",host:"📡 호스트",join:"🔗 참가",lang:"🌐 언어",online_note:"📶 온라인은 모든 네트워크에서 작동: WiFi, 4G, 5G",choose:"기술을 선택하세요!",waiting_opp:"상대방을 기다리는 중…",waiting_res:"결과를 기다리는 중…",rematch:"🔄 다시하기",back_menu:"🏠 메뉴",you_win:"🏆 승리!",you_lose:"💀 패배!",wins:"{} 승!",draw:"🤝 무승부 — 둘 다 {}을 사용했습니다!",hit:"🎉 {}이 {}을 사용했습니다! {}이 1 피해를 받았습니다!",cpu:"컴퓨터",your_name:"당신의 이름:",code_lbl:"호스트 코드:",ok:"OK ▶",back:"← 뒤로",cancel:"← 취소",rulebook:"📖 규칙 — 무엇이 무엇을 이기나?",lang_title:"언어 선택",pill_normal:"⚔️ 일반",pill_sd:"💀 서든 데스",mm_title:"🎮 매치 찾기",mm_searching:"사용 가능한 매치 검색 중…",mm_waiting:"⏳ 상대방을 기다리는 중…",mm_found:"✅ {}을 찾았습니다! 연결 중…",mm_creating:"🏠 매치 생성 중, 대기 중…",mm_cancel:"← 취소",mm_info:"다음 가능한 플레이어와 자동으로 매칭됩니다!",mm_error:"❌ 오류. 연결을 확인하고 다시 시도하세요."},
+ru:{title:"⚔ Камень · Ножницы · Бумага ⚔",sub:"Боевое издание",vs_cpu:"🤖 VS Компьютер",matchmake:"🎮 Найти матч (авто)",host:"📡 Создать игру",join:"🔗 Подключиться",lang:"🌐 Язык",online_note:"📶 Онлайн работает во всех сетях: WiFi, 4G, 5G",choose:"Выберите ход!",waiting_opp:"Ожидание соперника…",waiting_res:"Ожидание результата…",rematch:"🔄 Играть снова",back_menu:"🏠 Меню",you_win:"🏆 ПОБЕДА!",you_lose:"💀 ПОРАЖЕНИЕ!",wins:"{} побеждает!",draw:"🤝 Ничья — оба использовали {}!",hit:"🎉 {} использовал {}! {} получил 1 урон!",cpu:"КОМПЬЮТЕР",your_name:"Ваше имя:",code_lbl:"Код от хоста:",ok:"ОК ▶",back:"← Назад",cancel:"← Отмена",rulebook:"📖 Правила — кто кого бьёт?",lang_title:"Выберите язык",pill_normal:"⚔️ Обычный",pill_sd:"💀 Внезапная смерть",mm_title:"🎮 Найти матч",mm_searching:"Поиск доступного матча…",mm_waiting:"⏳ Ожидание соперника…",mm_found:"✅ Нашёл {}! Подключение…",mm_creating:"🏠 Создание матча, ожидание…",mm_cancel:"← Отмена",mm_info:"Вы будете автоматически подобраны к следующему доступному игроку!",mm_error:"❌ Ошибка. Проверьте соединение и попробуйте снова."},
+};
+
+// ══════════════════════════════════════════════════
+//   GAME DATA — 11 MOVES
+// ══════════════════════════════════════════════════
+const WINS = {
+  rumpehull: ["spock","djevel","ogle","caps","sommerfugl"],
+  djevel:    ["stein","saks","papir","helikopter","sommerfugl"],
+  spock:     ["stein","saks","djevel","caps","stup"],
+  stein:     ["saks","rumpehull","ogle","helikopter","stup"],
+  saks:      ["papir","rumpehull","ogle","caps","sommerfugl"],
+  papir:     ["stein","spock","rumpehull","helikopter","stup"],
+  ogle:      ["spock","papir","djevel","caps","sommerfugl"],
+  caps:      ["djevel","stein","papir","helikopter","stup"],
+  helikopter:["rumpehull","spock","saks","ogle","sommerfugl"],
+  stup:      ["rumpehull","djevel","saks","ogle","helikopter"],
+  sommerfugl:["spock","stein","papir","caps","stup"],
+};
+
+const MOVE_NAMES_NO = {
+  stein:"Stein",saks:"Saks",papir:"Papir",spock:"Spock",ogle:"Øgle",
+  djevel:"Djevel",rumpehull:"Rumpehull",caps:"Caps",
+  helikopter:"Helikopter",stup:"Stup",sommerfugl:"Sommerfugl"
+};
+const MOVE_NAMES_EN = {
+  stein:"Rock",saks:"Scissors",papir:"Paper",spock:"Spock",ogle:"Lizard",
+  djevel:"Devil",rumpehull:"Butt",caps:"Cap",
+  helikopter:"Helicopter",stup:"Dive",sommerfugl:"Butterfly"
+};
+const MOVE_EMOJI = {
+  stein:"🪨",saks:"✂️",papir:"📄",spock:"🖖",ogle:"🦎",
+  djevel:"😈",rumpehull:"🍑",caps:"🧢",
+  helikopter:"🚁",stup:"🤿",sommerfugl:"🦋"
+};
+const ALL_MOVES = Object.keys(WINS);
+let MAX_HP = 5;           // 1 = sudden death, 5 = normal
+let suddenDeath = false;
+
+// ── CLASH EMOJI — what appears mid-collision ──
+// Key format: "winner:loser"
+const CLASH_EMOJI = {
+  "stein:saks":"💥","stein:rumpehull":"💥","stein:ogle":"💥","stein:helikopter":"💥","stein:stup":"💥",
+  "saks:papir":"✂️","saks:rumpehull":"✂️","saks:ogle":"✂️","saks:caps":"✂️","saks:sommerfugl":"✂️",
+  "papir:stein":"📄","papir:spock":"📄","papir:rumpehull":"📄","papir:helikopter":"📄","papir:stup":"📄",
+  "spock:stein":"🖖","spock:saks":"🖖","spock:djevel":"🖖","spock:caps":"🖖","spock:stup":"🖖",
+  "ogle:spock":"🦎","ogle:papir":"🦎","ogle:djevel":"🦎","ogle:caps":"🦎","ogle:sommerfugl":"🦎",
+  "djevel:stein":"😈","djevel:saks":"😈","djevel:papir":"😈","djevel:helikopter":"😈","djevel:sommerfugl":"😈",
+  "rumpehull:spock":"🍑","rumpehull:djevel":"🍑","rumpehull:ogle":"🍑","rumpehull:caps":"🍑","rumpehull:sommerfugl":"🍑",
+  "caps:djevel":"🧢","caps:stein":"🧢","caps:papir":"🧢","caps:helikopter":"🧢","caps:stup":"🧢",
+  "helikopter:rumpehull":"🚁","helikopter:spock":"🚁","helikopter:saks":"🚁","helikopter:ogle":"🚁","helikopter:sommerfugl":"🚁",
+  "stup:rumpehull":"🤿","stup:djevel":"🤿","stup:saks":"🤿","stup:ogle":"🤿","stup:helikopter":"🤿",
+  "sommerfugl:spock":"🦋","sommerfugl:stein":"🦋","sommerfugl:papir":"🦋","sommerfugl:caps":"🦋","sommerfugl:stup":"🦋",
+};
+
+// ── RICH CLASH ANIMATIONS ──
+// Each entry: { type, duration(ms) }
+// Types handled by playClashFX()
+const CLASH_FX = {
+  // Scissors CUTS Paper — show animated scissor blades snipping + cut line through paper
+  "saks:papir":    { type:"scissors_cuts_paper", dur:800 },
+  "saks:rumpehull":{ type:"scissors_cuts_paper", dur:800 },
+  "saks:ogle":     { type:"scissors_cuts_paper", dur:800 },
+  "saks:caps":     { type:"scissors_cuts_paper", dur:800 },
+  "saks:sommerfugl":{ type:"scissors_cuts_paper", dur:800 },
+
+  // Rock SMASHES Scissors — rock falls, crack lines radiate, debris flies
+  "stein:saks":    { type:"rock_smashes", dur:750 },
+  "stein:rumpehull":{ type:"rock_smashes", dur:750 },
+  "stein:ogle":    { type:"rock_smashes", dur:750 },
+  "stein:helikopter":{ type:"rock_smashes", dur:750 },
+  "stein:stup":    { type:"rock_smashes", dur:750 },
+
+  // Paper WRAPS Rock — paper wraps around, golden shimmer
+  "papir:stein":   { type:"paper_wraps", dur:850 },
+  "papir:spock":   { type:"paper_wraps", dur:850 },
+  "papir:rumpehull":{ type:"paper_wraps", dur:850 },
+  "papir:helikopter":{ type:"paper_wraps", dur:850 },
+  "papir:stup":    { type:"paper_wraps", dur:850 },
+
+  // Spock MIND-TRICKS — electric arc / vulcan zap
+  "spock:stein":   { type:"lightning_zap", dur:700 },
+  "spock:saks":    { type:"lightning_zap", dur:700 },
+  "spock:djevel":  { type:"lightning_zap", dur:700 },
+  "spock:caps":    { type:"lightning_zap", dur:700 },
+  "spock:stup":    { type:"lightning_zap", dur:700 },
+
+  // Lizard BITES — fang strike + blood splat
+  "ogle:spock":    { type:"fang_bite", dur:700 },
+  "ogle:papir":    { type:"fang_bite", dur:700 },
+  "ogle:djevel":   { type:"fang_bite", dur:700 },
+  "ogle:caps":     { type:"fang_bite", dur:700 },
+  "ogle:sommerfugl":{ type:"fang_bite", dur:700 },
+
+  // Devil FLAMES — fire burst
+  "djevel:stein":  { type:"fire_burst", dur:800 },
+  "djevel:saks":   { type:"fire_burst", dur:800 },
+  "djevel:papir":  { type:"fire_burst", dur:800 },
+  "djevel:helikopter":{ type:"fire_burst", dur:800 },
+  "djevel:sommerfugl":{ type:"fire_burst", dur:800 },
+};
+
+function clearSVG(){
+  const svg = document.getElementById("svg-fx");
+  while(svg.firstChild) svg.removeChild(svg.firstChild);
+}
+
+// Create SVG element helper
+function svgEl(tag, attrs){
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for(const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+  return el;
+}
+
+// Animate SVG attribute with keyframes via WAAPI on SVG (fallback: set class)
+function animSVG(el, cls){ el.classList.add(cls); }
+
+// ── THE BIG SWITCH ──
+function playClashFX(winnerMove, loserMove, onDone){
+  const key = winnerMove+":"+loserMove;
+  const fx = CLASH_FX[key];
+  const svg = document.getElementById("svg-fx");
+  clearSVG();
+
+  const dur = fx ? fx.dur : 720;
+  const type = fx ? fx.type : "generic";
+
+  if(type === "scissors_cuts_paper"){
+    drawScissorsCutsPaper(svg);
+  } else if(type === "rock_smashes"){
+    drawRockSmashes(svg);
+  } else if(type === "paper_wraps"){
+    drawPaperWraps(svg);
+  } else if(type === "lightning_zap"){
+    drawLightningZap(svg);
+  } else if(type === "fang_bite"){
+    drawFangBite(svg);
+  } else if(type === "fire_burst"){
+    drawFireBurst(svg);
+  } else {
+    drawGenericImpact(svg);
+  }
+
+  // Also show clash emoji for all types (pops in center)
+  const emoji = CLASH_EMOJI[key] || "💥";
+  const clashEl = document.getElementById("clash-emoji");
+  clashEl.textContent = emoji;
+  clashEl.classList.remove("boom");
+  void clashEl.offsetWidth;
+  clashEl.classList.add("boom");
+
+  setTimeout(()=>{
+    clearSVG();
+    clashEl.classList.remove("boom");
+    if(onDone) onDone();
+  }, dur);
+}
+
+// ─────────────────────────────────────────────
+//   SCISSORS CUTS PAPER
+//   Two animated blades pivot from center, a cut line slices across
+// ─────────────────────────────────────────────
+function drawScissorsCutsPaper(svg){
+  const cx = 200, cy = 100;
+
+  // Paper background rect (loser)
+  const paper = svgEl("rect",{x:cx-38,y:cy-50,width:76,height:95,rx:5,
+    fill:"#fffde7",stroke:"#bba",
+    "stroke-width":"2",opacity:"0.9"});
+  svg.appendChild(paper);
+  // Paper lines
+  for(let i=0;i<4;i++){
+    const line = svgEl("line",{
+      x1:cx-28,y1:cy-35+i*18,x2:cx+28,y2:cy-35+i*18,
+      stroke:"#aab","stroke-width":"1.5",opacity:"0.5"
+    });
+    svg.appendChild(line);
+  }
+
+  // Shockwave ring behind scissors
+  const ring = svgEl("circle",{cx,cy,r:"8",fill:"none",
+    stroke:"#fff","stroke-width":"3",opacity:"0.9"});
+  ring.classList.add("shockwave");
+  svg.appendChild(ring);
+
+  // TOP blade — pivot from cx,cy going upper-right
+  const bladeTop = svgEl("g",{transform:`translate(${cx},${cy})`});
+  const topPath = svgEl("path",{
+    d:"M0,0 L55,-18 L60,-12 L5,6 Z",
+    fill:"#c0c8d0",stroke:"#7a8898","stroke-width":"1.5"
+  });
+  // Screw
+  const screw = svgEl("circle",{cx:"0",cy:"0",r:"5",fill:"#888"});
+  bladeTop.appendChild(topPath);
+  bladeTop.appendChild(screw);
+  bladeTop.classList.add("scissors-blade","snip-top");
+  svg.appendChild(bladeTop);
+
+  // BOTTOM blade
+  const bladeBot = svgEl("g",{transform:`translate(${cx},${cy})`});
+  const botPath = svgEl("path",{
+    d:"M0,0 L55,18 L60,12 L5,-6 Z",
+    fill:"#b0b8c0",stroke:"#7a8898","stroke-width":"1.5"
+  });
+  bladeBot.appendChild(botPath);
+  bladeBot.classList.add("scissors-blade","snip-bot");
+  svg.appendChild(bladeBot);
+
+  // Cut line — diagonal slash through the paper, delayed until blades meet
+  const cutLine = svgEl("line",{
+    x1:cx-30,y1:cy-38,x2:cx+30,y2:cy+38,
+    stroke:"#ff3333","stroke-width":"3",opacity:"0.85",
+    "stroke-linecap":"round"
+  });
+  cutLine.classList.add("cut-line");
+  svg.appendChild(cutLine);
+
+  // Second cut line (X pattern)
+  const cutLine2 = svgEl("line",{
+    x1:cx+30,y1:cy-38,x2:cx-30,y2:cy+38,
+    stroke:"#ff6666","stroke-width":"1.5",opacity:"0.5",
+    "stroke-linecap":"round","stroke-dasharray":"200","stroke-dashoffset":"200"
+  });
+  cutLine2.style.animation = "cutDraw 0.4s 0.5s ease forwards";
+  svg.appendChild(cutLine2);
+
+  // Confetti shreds (little paper pieces fly out)
+  const shredColors=["#fffde7","#fff9c4","#fff176","#fffde7"];
+  for(let i=0;i<8;i++){
+    const angle = (i/8)*Math.PI*2;
+    const shred = svgEl("rect",{
+      x:cx+Math.cos(angle)*20-4, y:cy+Math.sin(angle)*20-3,
+      width:8,height:6,rx:1,
+      fill:shredColors[i%shredColors.length],
+      stroke:"#ccc","stroke-width":"0.5",
+      transform:`rotate(${i*45},${cx+Math.cos(angle)*20},${cy+Math.sin(angle)*20})`
+    });
+    shred.style.opacity="0";
+    shred.style.animation=`sparkFly 0.55s ${0.35+i*0.04}s ease-out forwards`;
+    shred.style.setProperty("--tx",`${Math.cos(angle)*55}px`);
+    shred.style.setProperty("--ty",`${Math.sin(angle)*45}px`);
+    shred.classList.add("fire-spark");
+    svg.appendChild(shred);
+  }
+}
+
+// ─────────────────────────────────────────────
+//   ROCK SMASHES
+//   Rock falls from top, crack lines radiate, debris flies
+// ─────────────────────────────────────────────
+function drawRockSmashes(svg){
+  const cx = 200, cy = 100;
+
+  // Impact shockwave
+  const ring = svgEl("circle",{cx,cy,r:"8",fill:"none",
+    stroke:"#ff8800","stroke-width":"4",opacity:"0.9"});
+  ring.classList.add("shockwave");
+  svg.appendChild(ring);
+  const ring2 = svgEl("circle",{cx,cy,r:"8",fill:"none",
+    stroke:"#ffdd00","stroke-width":"2",opacity:"0.7"});
+  ring2.style.animation="shockRing 0.65s 0.1s ease-out forwards";
+  svg.appendChild(ring2);
+
+  // Ground impact star (starburst)
+  const star = svgEl("polygon",{
+    points:buildStarPoints(cx,cy,28,14,10),
+    fill:"#ff6600",stroke:"#ff9900","stroke-width":"2",opacity:"0"
+  });
+  star.classList.add("impact-star");
+  svg.appendChild(star);
+
+  // Crack lines radiating out from center
+  const crackAngles = [0,30,72,110,155,200,248,300,340];
+  const crackLen    = [52,38,65,44,58,42,60,38,50];
+  crackAngles.forEach((a,i)=>{
+    const rad = a*Math.PI/180;
+    const x2 = cx + Math.cos(rad)*crackLen[i];
+    const y2 = cy + Math.sin(rad)*crackLen[i];
+    // Jag the crack
+    const mx = cx + Math.cos(rad)*crackLen[i]*0.45 + (Math.random()-0.5)*12;
+    const my = cy + Math.sin(rad)*crackLen[i]*0.45 + (Math.random()-0.5)*12;
+    const crack = svgEl("polyline",{
+      points:`${cx},${cy} ${mx},${my} ${x2},${y2}`,
+      fill:"none",stroke:"#333","stroke-width":"2.5",
+      "stroke-linecap":"round","stroke-dasharray":"90","stroke-dashoffset":"90"
+    });
+    crack.style.animation=`crackGrow 0.35s ${0.08+i*0.03}s ease forwards`;
+    svg.appendChild(crack);
+  });
+
+  // Rock emoji flying debris
+  const debrisEmojis=["🪨","💫","⚡","✨","💥"];
+  for(let i=0;i<6;i++){
+    const angle=(i/6)*Math.PI*2;
+    const txt = svgEl("text",{
+      x:cx+Math.cos(angle)*18,
+      y:cy+Math.sin(angle)*18,
+      "font-size":"14","text-anchor":"middle",
+      "dominant-baseline":"middle",opacity:"0"
+    });
+    txt.textContent=debrisEmojis[i%debrisEmojis.length];
+    txt.classList.add("fire-spark");
+    txt.style.animation=`sparkFly 0.6s ${0.1+i*0.06}s ease-out forwards`;
+    txt.style.setProperty("--tx",`${Math.cos(angle)*70}px`);
+    txt.style.setProperty("--ty",`${Math.sin(angle)*55}px`);
+    svg.appendChild(txt);
+  }
+}
+
+// ─────────────────────────────────────────────
+//   PAPER WRAPS
+//   Paper sheet unfolds around target, corners fold in
+// ─────────────────────────────────────────────
+function drawPaperWraps(svg){
+  const cx=200,cy=100;
+
+  // Outer glow ring
+  const glow = svgEl("circle",{cx,cy,r:"8",fill:"none",
+    stroke:"#fffde7","stroke-width":"6",opacity:"0.9"});
+  glow.classList.add("shockwave");
+  svg.appendChild(glow);
+
+  // Paper sheet — unfolds from center
+  const paper = svgEl("rect",{x:cx-55,y:cy-58,width:110,height:112,rx:4,
+    fill:"#fffde7",stroke:"#d4c070","stroke-width":"2.5",opacity:"0"});
+  paper.classList.add("paper-wrap");
+  svg.appendChild(paper);
+
+  // Paper lines (notebook lines on the paper)
+  for(let i=0;i<5;i++){
+    const line = svgEl("line",{
+      x1:cx-42,y1:cy-38+i*18,x2:cx+42,y2:cy-38+i*18,
+      stroke:"#a0b070","stroke-width":"1.5",opacity:"0"
+    });
+    line.style.animation=`paperUnfold 0.45s ${0.2+i*0.05}s ease-out forwards`;
+    svg.appendChild(line);
+  }
+
+  // Corner folds animate separately
+  const foldPts=[
+    `${cx-55},${cy-58} ${cx-30},${cy-58} ${cx-55},${cy-33}`,
+    `${cx+55},${cy-58} ${cx+30},${cy-58} ${cx+55},${cy-33}`,
+    `${cx-55},${cy+54} ${cx-30},${cy+54} ${cx-55},${cy+29}`,
+    `${cx+55},${cy+54} ${cx+30},${cy+54} ${cx+55},${cy+29}`,
+  ];
+  foldPts.forEach((pts,i)=>{
+    const fold = svgEl("polygon",{points:pts,fill:"#e8d958",opacity:"0"});
+    fold.style.animation=`paperUnfold 0.4s ${0.25+i*0.06}s ease-out forwards`;
+    svg.appendChild(fold);
+  });
+
+  // Gold shimmer sparks
+  for(let i=0;i<10;i++){
+    const angle=(i/10)*Math.PI*2;
+    const spark = svgEl("circle",{
+      cx:cx+Math.cos(angle)*50,cy:cy+Math.sin(angle)*50,
+      r:"4",fill:"#ffd700",opacity:"0"
+    });
+    spark.classList.add("fire-spark");
+    spark.style.animation=`sparkFly 0.7s ${0.3+i*0.05}s ease-out forwards`;
+    spark.style.setProperty("--tx",`${Math.cos(angle)*30}px`);
+    spark.style.setProperty("--ty",`${Math.sin(angle)*25}px`);
+    svg.appendChild(spark);
+  }
+}
+
+// ─────────────────────────────────────────────
+//   LIGHTNING ZAP (Spock)
+//   Electric arc zig-zags between two points, then fades
+// ─────────────────────────────────────────────
+function drawLightningZap(svg){
+  const startX=90, startY=90, endX=310, endY=110;
+
+  // Draw 3 lightning bolts with random jitter
+  for(let b=0;b<3;b++){
+    const pts = genLightningPoints(startX,startY,endX,endY,7);
+    const bolt = svgEl("polyline",{
+      points:pts.map(p=>p[0]+","+p[1]).join(" "),
+      fill:"none",
+      stroke: b===0?"#e0e8ff":(b===1?"#a0b8ff":"#6080ff"),
+      "stroke-width": b===0?"3":(b===1?"5":"2"),
+      opacity:"0",
+      "stroke-linecap":"round","stroke-linejoin":"round"
+    });
+    bolt.style.animation=`impactPop 0.45s ${b*0.04}s ease forwards`;
+    svg.appendChild(bolt);
+  }
+
+  // Glow circles at endpoints
+  [[startX,startY],[endX,endY]].forEach(([x,y])=>{
+    const glow = svgEl("circle",{cx:x,cy:y,r:"10",fill:"#a0c0ff",opacity:"0"});
+    glow.style.animation="impactPop 0.5s ease forwards";
+    svg.appendChild(glow);
+    const ring = svgEl("circle",{cx:x,cy:y,r:"8",fill:"none",
+      stroke:"#c0d8ff","stroke-width":"3",opacity:"0.9"});
+    ring.classList.add("shockwave");
+    svg.appendChild(ring);
+  });
+
+  // Electric sparks
+  for(let i=0;i<8;i++){
+    const angle=(i/8)*Math.PI*2;
+    const mx=200,my=100;
+    const spark = svgEl("line",{
+      x1:mx,y1:my,
+      x2:mx+Math.cos(angle)*28,y2:my+Math.sin(angle)*28,
+      stroke:"#d0e8ff","stroke-width":"1.5",opacity:"0"
+    });
+    spark.style.animation=`impactPop 0.35s ${0.1+i*0.03}s ease forwards`;
+    svg.appendChild(spark);
+  }
+}
+
+function genLightningPoints(x1,y1,x2,y2,segs){
+  const pts=[[x1,y1]];
+  for(let i=1;i<segs;i++){
+    const t=i/segs;
+    const bx=x1+(x2-x1)*t + (Math.random()-0.5)*38;
+    const by=y1+(y2-y1)*t + (Math.random()-0.5)*30;
+    pts.push([bx,by]);
+  }
+  pts.push([x2,y2]);
+  return pts;
+}
+
+// ─────────────────────────────────────────────
+//   FANG BITE (Lizard)
+//   Two fang shapes close on target + red splat
+// ─────────────────────────────────────────────
+function drawFangBite(svg){
+  const cx=200,cy=100;
+
+  // Red splat circle
+  const splat = svgEl("circle",{cx,cy,r:"30",fill:"#cc2200",opacity:"0"});
+  splat.style.animation="impactPop 0.5s 0.25s ease forwards";
+  svg.appendChild(splat);
+
+  // Splat spikes
+  const spikeCount=8;
+  for(let i=0;i<spikeCount;i++){
+    const a=(i/spikeCount)*Math.PI*2;
+    const outer=48+Math.random()*12;
+    const spikeEl=svgEl("polygon",{
+      points:`${cx},${cy} ${cx+Math.cos(a-0.18)*28},${cy+Math.sin(a-0.18)*28} ${cx+Math.cos(a)*outer},${cy+Math.sin(a)*outer} ${cx+Math.cos(a+0.18)*28},${cy+Math.sin(a+0.18)*28}`,
+      fill:"#dd3300",opacity:"0"
+    });
+    spikeEl.style.animation=`impactPop 0.45s ${0.2+i*0.025}s ease forwards`;
+    svg.appendChild(spikeEl);
+  }
+
+  // Top fang
+  const fangTop=svgEl("g",{transform:`translate(${cx},${cy-20})`});
+  const ft=svgEl("path",{d:"M-18,-28 L0,20 L18,-28 Z",fill:"#e8f5e9",stroke:"#aaa","stroke-width":"1.5"});
+  fangTop.appendChild(ft);
+  fangTop.style.animation="snipTop 0.45s ease-in-out forwards";
+  fangTop.style.transformOrigin=`${cx}px ${cy-20}px`;
+  svg.appendChild(fangTop);
+
+  // Bottom fang
+  const fangBot=svgEl("g",{transform:`translate(${cx},${cy+20})`});
+  const fb=svgEl("path",{d:"M-18,28 L0,-20 L18,28 Z",fill:"#e8f5e9",stroke:"#aaa","stroke-width":"1.5"});
+  fangBot.appendChild(fb);
+  fangBot.style.animation="snipBot 0.45s ease-in-out forwards";
+  fangBot.style.transformOrigin=`${cx}px ${cy+20}px`;
+  svg.appendChild(fangBot);
+
+  // Blood drips
+  for(let i=0;i<5;i++){
+    const drip=svgEl("circle",{
+      cx:cx+(i-2)*14+Math.random()*6,cy:cy+30+i*4,r:"4",fill:"#aa1100",opacity:"0"
+    });
+    drip.classList.add("fire-spark");
+    drip.style.animation=`sparkFly 0.6s ${0.35+i*0.07}s ease-out forwards`;
+    drip.style.setProperty("--tx","0px");
+    drip.style.setProperty("--ty","40px");
+    svg.appendChild(drip);
+  }
+}
+
+// ─────────────────────────────────────────────
+//   FIRE BURST (Devil)
+//   Flames radiate from center
+// ─────────────────────────────────────────────
+function drawFireBurst(svg){
+  const cx=200,cy=100;
+
+  // Central glow
+  const glow=svgEl("circle",{cx,cy,r:"22",fill:"#ff4400",opacity:"0.9"});
+  glow.style.animation="impactPop 0.55s ease forwards";
+  svg.appendChild(glow);
+  const glow2=svgEl("circle",{cx,cy,r:"14",fill:"#ffcc00",opacity:"0.9"});
+  glow2.style.animation="impactPop 0.45s ease forwards";
+  svg.appendChild(glow2);
+
+  // Shockwave rings
+  [0,0.12,0.22].forEach((delay)=>{
+    const ring=svgEl("circle",{cx,cy,r:"8",fill:"none",
+      stroke:"#ff6600","stroke-width":"3",opacity:"0.9"});
+    ring.style.animation=`shockRing 0.7s ${delay}s ease-out forwards`;
+    svg.appendChild(ring);
+  });
+
+  // Flame tongues using triangles at random angles
+  const flameColors=["#ff2200","#ff6600","#ff9900","#ffcc00","#ff4400","#ff8800"];
+  for(let i=0;i<12;i++){
+    const a=(i/12)*Math.PI*2+(Math.random()-0.5)*0.3;
+    const len=40+Math.random()*30;
+    const w=10+Math.random()*8;
+    const tipX=cx+Math.cos(a)*len;
+    const tipY=cy+Math.sin(a)*len;
+    const lX=cx+Math.cos(a+Math.PI/2)*(w/2);
+    const lY=cy+Math.sin(a+Math.PI/2)*(w/2);
+    const rX=cx+Math.cos(a-Math.PI/2)*(w/2);
+    const rY=cy+Math.sin(a-Math.PI/2)*(w/2);
+    const flame=svgEl("polygon",{
+      points:`${lX},${lY} ${tipX},${tipY} ${rX},${rY}`,
+      fill:flameColors[i%flameColors.length],
+      opacity:"0"
+    });
+    flame.classList.add("fire-spark");
+    flame.style.animation=`sparkFly 0.65s ${i*0.04}s ease-out forwards`;
+    flame.style.setProperty("--tx",`${Math.cos(a)*35}px`);
+    flame.style.setProperty("--ty",`${Math.sin(a)*28}px`);
+    svg.appendChild(flame);
+  }
+
+  // Embers
+  const emberColors=["#ffcc00","#ff6600","#fff"];
+  for(let i=0;i<18;i++){
+    const a=Math.random()*Math.PI*2;
+    const dist=15+Math.random()*20;
+    const ember=svgEl("circle",{
+      cx:cx+Math.cos(a)*dist,cy:cy+Math.sin(a)*dist,
+      r:2+Math.random()*2,
+      fill:emberColors[i%emberColors.length],opacity:"0"
+    });
+    ember.classList.add("fire-spark");
+    ember.style.animation=`sparkFly 0.8s ${0.05+Math.random()*0.3}s ease-out forwards`;
+    ember.style.setProperty("--tx",`${Math.cos(a)*60}px`);
+    ember.style.setProperty("--ty",`${Math.sin(a)*50-20}px`);
+    svg.appendChild(ember);
+  }
+}
+
+// ─────────────────────────────────────────────
+//   GENERIC IMPACT (fallback)
+// ─────────────────────────────────────────────
+function drawGenericImpact(svg){
+  const cx=200,cy=100;
+  // Multiple shockwave rings
+  [0,0.1,0.2].forEach((delay,i)=>{
+    const ring=svgEl("circle",{cx,cy,r:"8",fill:"none",
+      stroke:["#fff","#ffcc00","#ff8800"][i],"stroke-width":"3",opacity:"0.9"});
+    ring.style.animation=`shockRing 0.6s ${delay}s ease-out forwards`;
+    svg.appendChild(ring);
+  });
+  // Star burst
+  const star=svgEl("polygon",{
+    points:buildStarPoints(cx,cy,36,18,10),
+    fill:"#ffcc00",stroke:"#ff8800","stroke-width":"2",opacity:"0"
+  });
+  star.classList.add("impact-star");
+  svg.appendChild(star);
+  // Debris
+  ["💥","✨","⚡","💫"].forEach((em,i)=>{
+    const a=(i/4)*Math.PI*2;
+    const txt=svgEl("text",{
+      x:cx+Math.cos(a)*20,y:cy+Math.sin(a)*20,
+      "font-size":"16","text-anchor":"middle","dominant-baseline":"middle",opacity:"0"
+    });
+    txt.textContent=em;
+    txt.classList.add("fire-spark");
+    txt.style.animation=`sparkFly 0.6s ${i*0.08}s ease-out forwards`;
+    txt.style.setProperty("--tx",`${Math.cos(a)*50}px`);
+    txt.style.setProperty("--ty",`${Math.sin(a)*40}px`);
+    svg.appendChild(txt);
+  });
+}
+
+// Build star polygon points
+function buildStarPoints(cx,cy,outerR,innerR,points){
+  let pts="";
+  for(let i=0;i<points*2;i++){
+    const r = i%2===0 ? outerR : innerR;
+    const a = (i/points)*Math.PI - Math.PI/2;
+    pts += `${cx+Math.cos(a)*r},${cy+Math.sin(a)*r} `;
+  }
+  return pts.trim();
+}
+
+// ══════════════════════════════════════════════════
+//   STATE
+// ══════════════════════════════════════════════════
+let lang = "no";
+const S = () => STRINGS[lang] || STRINGS.en;
+const moveName = (k) => lang==="en" ? (MOVE_NAMES_EN[k]||k) : (MOVE_NAMES_NO[k]||k);
+
+let mode = null;        // "cpu" | "host" | "join"
+let playerName = "Spiller";
+let oppName = "DATAMASKIN";
+let plHP = MAX_HP, oppHP = MAX_HP;
+let waitingForRound = false;
+let gameOverShown = false;
+
+let myRole = null;      // "host" | "joiner"
+let myChoice = null;
+let theirChoice = null;
+let moveSeq = 0;
+let theirSeq = 0;
+let myWantsRematch = false;
+let theirWantsRematch = false;
+
+// ══════════════════════════════════════════════════
+//   STARFIELD
+// ══════════════════════════════════════════════════
+(function(){
+  const c = document.getElementById("stars");
+  const ctx = c.getContext("2d");
+  function resize(){ c.width=innerWidth; c.height=innerHeight; drawStars(); }
+  function drawStars(){
+    ctx.clearRect(0,0,c.width,c.height);
+    for(let i=0;i<180;i++){
+      const x=Math.random()*c.width, y=Math.random()*c.height*0.6;
+      const r=Math.random()*1.5+0.3;
+      ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+      ctx.fillStyle=`rgba(255,255,255,${Math.random()*0.8+0.2})`; ctx.fill();
+    }
+  }
+  window.addEventListener("resize",resize); resize();
+})();
+
+// ══════════════════════════════════════════════════
+//   SCREEN HELPERS
+// ══════════════════════════════════════════════════
+function showScreen(id){
+  document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+  const el = document.getElementById(id);
+  if(el) el.classList.add("active");
+}
+
+// ══════════════════════════════════════════════════
+//   LANGUAGE SCREEN
+// ══════════════════════════════════════════════════
+(function buildLangGrid(){
+  const grid = document.getElementById("lang-grid");
+  // Deduplicate by code
+  const seen = new Set();
+  LANGUAGES.forEach(([code,flag,native])=>{
+    if(seen.has(code)) return; seen.add(code);
+    if(!STRINGS[code]) return;
+    const btn = document.createElement("button");
+    btn.className = "lang-btn";
+    btn.textContent = flag+" "+native;
+    btn.onclick = () => { lang=code; applyLang(); showScreen("menu-screen"); };
+    grid.appendChild(btn);
+  });
+})();
+
+function applyLang(){
+  const s = S();
+  document.getElementById("btn-cpu").textContent        = s.vs_cpu;
+  document.getElementById("btn-matchmake").textContent  = s.matchmake;
+  document.getElementById("btn-host").textContent       = s.host;
+  document.getElementById("btn-join").textContent       = s.join;
+  document.getElementById("btn-lang").textContent       = s.lang;
+  document.getElementById("online-note").textContent    = s.online_note;
+  document.getElementById("btn-ok").textContent         = s.ok;
+  document.getElementById("btn-back-input").textContent = s.back;
+  document.getElementById("btn-back-lobby").textContent = s.cancel;
+  document.getElementById("btn-cancel-mm").textContent  = s.mm_cancel;
+  document.getElementById("btn-rematch").textContent    = s.rematch;
+  document.getElementById("btn-back-go").textContent    = s.back_menu;
+  document.getElementById("pill-normal").textContent    = s.pill_normal;
+  document.getElementById("pill-sd").textContent        = s.pill_sd;
+  const mt = document.getElementById("menu-main-title");
+  if(mt) mt.textContent = s.title;
+  const ms = document.getElementById("menu-sub");
+  if(ms) ms.textContent = s.sub;
+  const mmT = document.getElementById("mm-title-text");
+  if(mmT) mmT.textContent = s.mm_title;
+}
+
+// ══════════════════════════════════════════════════
+//   MENU
+// ══════════════════════════════════════════════════
+document.getElementById("btn-matchmake").onclick = () => { mode="matchmake"; showInputScreen(false, true); };
+document.getElementById("btn-cancel-mm").onclick  = () => { cleanupOnline(); showScreen("menu-screen"); };
+document.getElementById("btn-cpu").onclick  = () => { mode="cpu";  showInputScreen(false, false); };
+document.getElementById("btn-host").onclick = () => { mode="host"; showInputScreen(false, false); };
+document.getElementById("btn-join").onclick = () => { mode="join"; showInputScreen(true,  false); };
+document.getElementById("btn-lang").onclick = () => showScreen("lang-screen");
+
+function setMode(sd){
+  suddenDeath = sd;
+  document.getElementById("pill-normal").classList.toggle("active", !sd);
+  document.getElementById("pill-sd").classList.toggle("active", sd);
+  haptic([10]);
+}
+
+function showInputScreen(showCode, isMatchmake){
+  const s = S();
+  document.getElementById("lbl-name").textContent    = s.your_name;
+  document.getElementById("lbl-code").style.display  = showCode ? "block" : "none";
+  document.getElementById("inp-code").style.display  = showCode ? "block" : "none";
+  document.getElementById("inp-name").value          = "";
+  document.getElementById("inp-code").value          = "";
+  document.getElementById("input-info").textContent  = isMatchmake ? S().mm_info : "";
+  // Tag whether this input leads to matchmaking
+  document.getElementById("btn-ok").dataset.matchmake = isMatchmake ? "1" : "";
+  showScreen("input-screen");
+  setTimeout(()=>document.getElementById("inp-name").focus(),100);
+}
+
+document.getElementById("btn-back-input").onclick = () => showScreen("menu-screen");
+
+document.getElementById("btn-ok").onclick = () => {
+  const name = document.getElementById("inp-name").value.trim() || "Spiller";
+  playerName = name;
+  const isMatchmake = document.getElementById("btn-ok").dataset.matchmake === "1";
+  if(isMatchmake || mode === "matchmake"){
+    startMatchmaking(name);
+  } else if(mode==="cpu"){
+    oppName = S().cpu;
+    startBattle();
+  } else if(mode==="host"){
+    startHost(name);
+  } else if(mode==="join"){
+    const code = document.getElementById("inp-code").value.trim();
+    if(!code){ document.getElementById("input-info").textContent="⚠️ Skriv inn koden!"; return; }
+    startJoin(name, code);
+  }
+};
+
+["inp-name","inp-code"].forEach(id=>{
+  const el = document.getElementById(id);
+  if(el) el.addEventListener("keydown", e=>{ if(e.key==="Enter") document.getElementById("btn-ok").click(); });
+});
+
+// ══════════════════════════════════════════════════
+//   MULTIPLAYER — Ably (works on ALL networks: WiFi, 4G, 5G, phone vs phone)
+// ══════════════════════════════════════════════════
+
+const ABLY_KEY = "zWnCAQ.FgKU0Q:PwcG0JsOcqUd3olQ6GkdfREiF-9kiFULGW0FS1bZ_yM";
+
+let _ably      = null;   // Ably realtime instance
+let _ablyRoom  = null;   // current channel name
+let _ablyPub   = null;   // channel we publish to
+let _pReady    = false;
+
+function _ablyConnect(room, onReady){
+  _ablyRoom = room;
+  _pReady   = false;
+
+  if(!_ably){
+    _ably = new Ably.Realtime({ key: ABLY_KEY, clientId: "ssp_" + Math.random().toString(36).slice(2,10) });
+  }
+
+  // Unsubscribe old channel
+  if(_ablyPub){ try{ _ablyPub.unsubscribe(); }catch(e){} }
+
+  _ablyPub = _ably.channels.get("ssp-" + room);
+  _ablyPub.subscribe("msg", (msg) => {
+    _onGameMessage(room, JSON.stringify(msg.data));
+  });
+
+  _ablyPub.attach((err) => {
+    if(err){ console.warn("[Ably] attach error", err); setConnStatus("❌ Feil", true); return; }
+    console.log("[Ably] ✅ ready in room", room);
+    _pReady = true;
+    if(onReady) onReady();
+  });
+}
+
+function _ablySend(obj){
+  if(!_ablyPub || !_pReady) return;
+  _ablyPub.publish("msg", obj);
+}
+
+function genCode(){
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let c = "";
+  for(let i=0;i<6;i++) c += chars[Math.floor(Math.random()*chars.length)];
+  return c;
+}
+
+function setLobbyMsg(msg){ document.getElementById("lobby-msg").textContent = msg; }
+function setLobbyCode(html){ document.getElementById("lobby-code").innerHTML = html; }
+function setConnStatus(msg, visible){
+  const el = document.getElementById("conn-status");
+  el.textContent = msg;
+  el.style.display = visible ? "block" : "none";
+}
+
+function cleanupOnline(){
+  if(_ablyPub){ try{ _ablyPub.unsubscribe(); _ablyPub.detach(); }catch(e){} _ablyPub = null; }
+  _pReady     = false;
+  _ablyRoom   = null;
+  myChoice    = null;
+  theirChoice = null;
+  moveSeq     = 0;
+  theirSeq    = 0;
+}
+
+// ── Message dispatcher ──────────────────────────────────────────────────────
+function _onGameMessage(topic, payload){
+  let d; try{ d = JSON.parse(typeof payload === "string" ? payload : JSON.stringify(payload)); }catch(e){ return; }
+
+  if(topic === _mmLobbyRoom){
+    _onMmLobbyMessage(d); return;
+  }
+
+  if(myRole === "host"){
+    if(d.type === "join"){
+      oppName = d.name || "Opponent";
+      setConnStatus("✅ " + oppName, true);
+      setLobbyMsg("✅ " + oppName + " joined!");
+      mqttSend({ type:"host-ack", name:playerName, suddenDeath });
+      if(document.getElementById("battle-screen").classList.contains("active")) return;
+      setTimeout(() => startBattle(), 300);
+    }
+    if(d.type === "choice" && d.role === "joiner" && d.seq > theirSeq){
+      theirSeq = d.seq; theirChoice = d.move;
+      if(myChoice) resolveOnlineRound();
+    }
+    if(d.type === "rematch" && d.role === "joiner"){ theirWantsRematch=true; checkRematch(); }
+    if(d.type === "chat"    && d.role === "joiner") receiveChatMsg(d.text, d.name);
+  }
+
+  if(myRole === "joiner"){
+    if(d.type === "host-ack"){
+      oppName = d.name || "Host";
+      if(d.suddenDeath !== undefined) suddenDeath = d.suddenDeath;
+      setConnStatus("✅ " + oppName, true);
+      clearInterval(_joinRetry);
+      setTimeout(() => startBattle(), 300);
+    }
+    if(d.type === "choice" && d.role === "host" && d.seq > theirSeq){
+      theirSeq = d.seq; theirChoice = d.move;
+      if(myChoice) resolveOnlineRound();
+    }
+    if(d.type === "rematch" && d.role === "host"){ theirWantsRematch=true; checkRematch(); }
+    if(d.type === "chat"    && d.role === "host") receiveChatMsg(d.text, d.name);
+  }
+}
+
+let _joinRetry = null;
+
+// Unified send
+function mqttSend(obj){ _ablySend(obj); }
+
+// Connect to a battle room
+function mqttConnect(roomCode, onReady){
+  cleanupOnline();
+  _ablyConnect(roomCode, onReady);
+}
+
+// ── MATCHMAKING ─────────────────────────────────────────────────────────────
+const MM_LOBBY   = "mm-lobby";
+let _mmLobbyRoom = "mm-lobby";
+
+function setMmMsg(txt){ document.getElementById("mm-msg").textContent = txt; }
+
+let _mmMatched = false;
+let _mmMyId    = "";
+let _mmMyName  = "";
+
+function _onMmLobbyMessage(d){
+  if(_mmMatched) return;
+  if(d.type === "mm_hosting" && d.id !== _mmMyId && d.slot){
+    _mmMatched = true;
+    mode = "join"; myRole = "joiner";
+    setMmMsg(S().mm_found.replace("{}", d.name));
+    _mmBecomeJoiner(_mmMyName, d.slot, d.name);
+  }
+}
+
+function startMatchmaking(name){
+  cleanupOnline();
+  _mmMatched = false;
+  _mmMyName  = name;
+  _mmMyId    = "ssp_" + Math.random().toString(36).slice(2,10);
+  showScreen("matchmake-screen");
+  applyLang();
+  setMmMsg(S().mm_searching);
+
+  // Connect to the shared matchmaking lobby channel
+  _ablyConnect(_mmLobbyRoom, () => {
+    _ablySend({ type:"mm_looking", name, id:_mmMyId });
+    setMmMsg(S().mm_waiting);
+
+    setTimeout(() => {
+      if(_mmMatched) return;
+      _mmMatched = true;
+      mode = "host"; myRole = "host";
+      const slot = "MM" + Math.random().toString(36).slice(2,7).toUpperCase();
+      setMmMsg(S().mm_creating);
+      _ablySend({ type:"mm_hosting", name, id:_mmMyId, slot });
+      setTimeout(() => _mmBecomeHost(name, slot), 300);
+    }, 4000);
+  });
+}
+
+function _mmBecomeHost(hostName, roomCode){
+  setMmMsg(S().mm_waiting);
+  setConnStatus("📡 Venter…", true);
+  _ablyConnect(roomCode, () => { /* ready — waiting for joiner */ });
+}
+
+function _mmBecomeJoiner(joinerName, roomCode, hostHint){
+  _ablyConnect(roomCode, () => {
+    setConnStatus("📡 Sender…", true);
+    clearInterval(_joinRetry);
+    const sendJoin = () => mqttSend({ type:"join", name:joinerName });
+    sendJoin();
+    let fastCount = 0;
+    _joinRetry = setInterval(() => {
+      sendJoin();
+      fastCount++;
+      if(fastCount >= 15){ clearInterval(_joinRetry); _joinRetry = setInterval(sendJoin, 1500); }
+    }, 400);
+  });
+}
+
+// ── HOST (manual room code) ─────────────────────────────────────────────────
+function startHost(hostName){
+  myRole = "host";
+  const roomCode = genCode();
+  showScreen("lobby-screen");
+  setLobbyMsg("⏳ Kobler til…");
+  setLobbyCode("");
+  setConnStatus("📡 Kobler til…", true);
+
+  mqttConnect(roomCode, () => {
+    setConnStatus("✅ Venter…", true);
+    setLobbyMsg(S().waiting_opp || "Venter på motspiller…");
+    setLobbyCode(
+      `🔑 <strong style="color:var(--gold);font-size:2em;letter-spacing:8px;">${roomCode}</strong><br>
+      <small style="color:#aabbee;">Send koden til vennen din!<br>Fungerer på WiFi, 4G og 5G 📶</small>`
+    );
+    // message handler already wired in mqttConnect → _onGameMessage
+  });
+}
+
+// ── JOIN (manual room code) ─────────────────────────────────────────────────
+function startJoin(joinerName, code){
+  myRole = "joiner";
+  const roomCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g,"");
+  showScreen("lobby-screen");
+  setLobbyMsg("📡 Kobler til kamp…");
+  setLobbyCode(`🔑 ${roomCode}`);
+  setConnStatus("📡 Kobler til…", true);
+
+  mqttConnect(roomCode, () => {
+    setConnStatus("📡 Sender…", true);
+    clearInterval(_joinRetry);
+    const sendJoin = () => mqttSend({ type:"join", name:joinerName });
+    sendJoin();
+    let fastCount = 0;
+    _joinRetry = setInterval(() => {
+      sendJoin();
+      fastCount++;
+      if(fastCount >= 15){
+        clearInterval(_joinRetry);
+        _joinRetry = setInterval(sendJoin, 1500);
+      }
+    }, 400);
+  });
+}
+
+// ── SEND ────────────────────────────────────────────────────────────────────
+function send(obj){
+  if(!_pReady || !myRole) return;
+  if(obj.type === "choice"){
+    moveSeq++;
+    mqttSend({ type:"choice", role:myRole, move:obj.choice, seq:moveSeq });
+  } else if(obj.type === "rematch"){
+    mqttSend({ type:"rematch", role:myRole });
+  }
+}
+
+
+// ══════════════════════════════════════════════════
+//   RULEBOOK
+// ══════════════════════════════════════════════════
+function buildRulebook(){
+  const panel = document.getElementById("rulebook-panel");
+  panel.innerHTML = "";
+  ALL_MOVES.forEach(key=>{
+    const row = document.createElement("div");
+    row.className = "rule-row";
+    const beatsNames = WINS[key].map(b => MOVE_EMOJI[b]+" "+moveName(b)).join("  ·  ");
+    row.innerHTML = `<span class="rule-move">${MOVE_EMOJI[key]} ${moveName(key)}</span>
+      <span style="color:#aabbee;font-size:11px;">▶</span>
+      <span class="rule-beats">${beatsNames}</span>`;
+    panel.appendChild(row);
+  });
+}
+
+// ══════════════════════════════════════════════════
+//   BATTLE
+// ══════════════════════════════════════════════════
+function startBattle(){
+  MAX_HP = suddenDeath ? 1 : 5;
+  plHP = MAX_HP; oppHP = MAX_HP;
+  gameOverShown = false;
+  waitingForRound = false;
+  myChoice = null; theirChoice = null;
+  updateHPBars();
+  document.getElementById("pl-name").textContent  = playerName;
+  document.getElementById("opp-name").textContent = oppName;
+  setHand("hand-p","🤛");
+  setHand("hand-o","🤜");
+  buildMoveGrid();
+  buildRulebook();
+  setDialog(S().choose);
+  document.getElementById("gameover-overlay").classList.remove("active");
+  showScreen("battle-screen");
+  enableMoves(true);
+
+  // Chat: only online, wire up button + Enter key once
+  const isOnline = !!myRole;
+  showChat(isOnline);
+  if(isOnline){
+    const sendBtn = document.getElementById("chat-send");
+    const inp     = document.getElementById("chat-inp");
+    // Remove old listeners by cloning
+    const newBtn = sendBtn.cloneNode(true);
+    sendBtn.parentNode.replaceChild(newBtn, sendBtn);
+    const newInp = inp.cloneNode(true);
+    inp.parentNode.replaceChild(newInp, inp);
+    newBtn.addEventListener("click", sendChat);
+    newInp.addEventListener("keydown", e => { if(e.key === "Enter") sendChat(); });
+    document.getElementById("chat-messages").innerHTML = "";
+  }
+}
+
+function buildMoveGrid(){
+  const grid = document.getElementById("move-grid");
+  grid.innerHTML = "";
+  ALL_MOVES.forEach(key=>{
+    const btn = document.createElement("button");
+    btn.className = "move-btn";
+    btn.id = "mbtn-"+key;
+    btn.innerHTML = `<span class="move-emoji">${MOVE_EMOJI[key]}</span>${moveName(key)}`;
+    btn.onclick = () => playerChoose(key);
+    grid.appendChild(btn);
+  });
+}
+
+function setDialog(text){ document.getElementById("dialog-box").textContent = text; }
+
+function enableMoves(on){
+  waitingForRound = !on;
+  ALL_MOVES.forEach(k=>{
+    const b = document.getElementById("mbtn-"+k);
+    if(b) b.disabled = !on;
+  });
+}
+
+function playerChoose(choice){
+  if(waitingForRound) return;
+  enableMoves(false);
+  haptic([15]);
+  bounceHand("hand-p", MOVE_EMOJI[choice]);
+
+  if(mode==="cpu"){
+    setTimeout(()=>{
+      const cpu = ALL_MOVES[Math.floor(Math.random()*ALL_MOVES.length)];
+      bounceHand("hand-o", MOVE_EMOJI[cpu]);
+      setTimeout(()=>resolveRound(choice, cpu), 350);
+    }, 500);
+  } else {
+    myChoice = choice;
+    setDialog(S().waiting_res);
+    send({type:"choice", choice});
+    if(theirChoice) resolveOnlineRound();
+  }
+}
+
+function resolveOnlineRound(){
+  if(!myChoice || !theirChoice) return;
+  bounceHand("hand-o", MOVE_EMOJI[theirChoice]);
+  const p = myChoice, o = theirChoice;
+  myChoice = null; theirChoice = null;
+  setTimeout(()=>resolveRound(p, o), 400);
+}
+
+// ── CLASH ANIMATION — the centrepiece ──
+function showClash(winnerMove, loserMove, cb){
+  // Both hands slam toward centre
+  const hp = document.getElementById("hand-p");
+  const ho = document.getElementById("hand-o");
+  clearHandClasses("hand-p");
+  clearHandClasses("hand-o");
+  hp.classList.add("slamming");
+  ho.classList.add("slamming");
+
+  // Determine animation duration from CLASH_FX (with fallback)
+  const key = winnerMove+":"+loserMove;
+  const fx = CLASH_FX[key];
+  const dur = fx ? fx.dur : 720;
+
+  // Start the rich SVG animation at the moment of impact (hands reach center at ~35%)
+  setTimeout(()=>{ playClashFX(winnerMove, loserMove, null); }, Math.floor(dur*0.35));
+
+  setTimeout(()=>{
+    hp.classList.remove("slamming");
+    ho.classList.remove("slamming");
+    clearSVG();
+    if(cb) cb();
+  }, dur + 80);
+}
+
+function resolveRound(playerMove, oppMove){
+  const s = S();
+  const pName = moveName(playerMove), oName = moveName(oppMove);
+
+  if(playerMove === oppMove){
+    flashScreen("#4488ff");
+    spawnParticles("🤝");
+    setDialog(s.draw.replace("{}",pName));
+    setTimeout(()=>{ setDialog(s.choose); enableMoves(true); myChoice=null; theirChoice=null; }, 2200);
+    return;
+  }
+
+  const playerWins = WINS[playerMove] && WINS[playerMove].includes(oppMove);
+  const winMove  = playerWins ? playerMove : oppMove;
+  const loseMove = playerWins ? oppMove    : playerMove;
+
+  // Show Pokémon-style clash first, then resolve
+  showClash(winMove, loseMove, ()=>{
+    if(playerWins){
+      oppHP = Math.max(0, oppHP-1);
+      haptic([40]);
+      flashScreen("#44ff88");
+      spawnParticles("⚔️");
+      setDialog(s.hit.replace("{}",playerName).replace("{}",pName).replace("{}",oppName));
+      hitHand("hand-o");
+      victoryHand("hand-p");
+    } else {
+      plHP = Math.max(0, plHP-1);
+      haptic([80]);
+      flashScreen("#ff4444");
+      spawnParticles("💥");
+      setDialog(s.hit.replace("{}",oppName).replace("{}",oName).replace("{}",playerName));
+      hitHand("hand-p");
+      victoryHand("hand-o");
+    }
+    updateHPBars();
+
+    setTimeout(()=>{
+      if(plHP<=0 || oppHP<=0){
+        defeatHand(plHP<=0 ? "hand-p" : "hand-o");
+        setTimeout(()=>showGameOver(plHP>0), 600);
+      } else {
+        setDialog(s.choose);
+        enableMoves(true);
+        myChoice=null; theirChoice=null;
+      }
+    }, 1800);
+  });
+}
+
+function resetBattle(){
+  myWantsRematch = false;
+  theirWantsRematch = false;
+  const rb = document.getElementById("btn-rematch");
+  rb.disabled = false;
+  rb.textContent = S().rematch;
+  plHP = MAX_HP; oppHP = MAX_HP;
+  gameOverShown = false;
+  myChoice=null; theirChoice=null;
+  updateHPBars();
+  setHand("hand-p","🤛");
+  setHand("hand-o","🤜");
+  document.getElementById("gameover-overlay").classList.remove("active");
+  setDialog(S().choose);
+  enableMoves(true);
+}
+
+// ══════════════════════════════════════════════════
+//   HP BARS
+// ══════════════════════════════════════════════════
+function hpColor(hp){
+  const pct = hp/MAX_HP;
+  if(pct>0.5) return "var(--hp-green)";
+  if(pct>0.25) return "var(--hp-yellow)";
+  return "var(--hp-red)";
+}
+
+function updateHPBars(){
+  const pPct = (plHP/MAX_HP)*100;
+  const oPct = (oppHP/MAX_HP)*100;
+  document.getElementById("pl-hp-fill").style.width      = pPct+"%";
+  document.getElementById("pl-hp-fill").style.background = hpColor(plHP);
+  document.getElementById("pl-hp-num").textContent        = plHP+" / "+MAX_HP;
+  document.getElementById("opp-hp-fill").style.width      = oPct+"%";
+  document.getElementById("opp-hp-fill").style.background = hpColor(oppHP);
+  document.getElementById("opp-hp-num").textContent        = oppHP+" / "+MAX_HP;
+}
+
+// ══════════════════════════════════════════════════
+//   GAME OVER
+// ══════════════════════════════════════════════════
+function showGameOver(playerWon){
+  gameOverShown = true;
+  haptic(playerWon ? [50,50,50,50,100] : [300]);
+  const s = S();
+  const title = document.getElementById("gameover-title");
+  const sub   = document.getElementById("gameover-sub");
+  if(playerWon){
+    title.textContent = s.you_win;
+    title.style.color = "#44d750";
+    sub.textContent   = s.wins.replace("{}",playerName);
+    spawnParticles("🏆"); spawnParticles("⭐"); spawnParticles("🎉");
+  } else {
+    title.textContent = s.you_lose;
+    title.style.color = "#eb3400";
+    sub.textContent   = s.wins.replace("{}",oppName);
+    spawnParticles("💀");
+  }
+  document.getElementById("gameover-overlay").classList.add("active");
+}
+
+document.getElementById("btn-rematch").onclick = () => {
+  if(myRole){
+    // Online: need both sides to agree
+    myWantsRematch = true;
+    document.getElementById("btn-rematch").textContent = "⏳ Venter på motstander…";
+    document.getElementById("btn-rematch").disabled = true;
+    send({type:"rematch"});
+    checkRematch();
+  } else {
+    // CPU / local: instant
+    resetBattle();
+  }
+};
+
+function checkRematch(){
+  if(myWantsRematch && theirWantsRematch){
+    myWantsRematch = false;
+    theirWantsRematch = false;
+    resetBattle();
+  }
+}
+document.getElementById("btn-back-go").onclick = () => {
+  cleanupOnline();
+  gameOverShown = false;
+  setConnStatus("", false);
+  document.getElementById("gameover-overlay").classList.remove("active");
+  showScreen("menu-screen");
+};
+document.getElementById("btn-back-lobby").onclick = () => {
+  cleanupOnline();
+  setConnStatus("", false);
+  showScreen("menu-screen");
+};
+
+// ══════════════════════════════════════════════════
+//   HAND ANIMATIONS
+// ══════════════════════════════════════════════════
+function clearHandClasses(id){
+  document.getElementById(id).classList.remove("slamming","bouncing-in","shaking","defeated","victorious");
+}
+
+function setHand(id, emoji){
+  const el = document.getElementById(id);
+  clearHandClasses(id);
+  el.textContent = emoji;
+}
+
+function bounceHand(id, emoji){
+  const el = document.getElementById(id);
+  clearHandClasses(id);
+  el.textContent = emoji;
+  void el.offsetWidth;
+  el.classList.add("bouncing-in");
+  setTimeout(()=>el.classList.remove("bouncing-in"), 450);
+}
+
+function hitHand(id){
+  const el = document.getElementById(id);
+  clearHandClasses(id);
+  void el.offsetWidth;
+  el.classList.add("shaking");
+  setTimeout(()=>el.classList.remove("shaking"), 500);
+}
+
+function victoryHand(id){
+  const el = document.getElementById(id);
+  clearHandClasses(id);
+  void el.offsetWidth;
+  el.classList.add("victorious");
+  setTimeout(()=>{
+    el.classList.remove("victorious");
+    el.classList.add("winner-bounce");
+    setTimeout(()=>el.classList.remove("winner-bounce"),1400);
+  }, 1300);
+}
+
+function defeatHand(id){
+  const el = document.getElementById(id);
+  clearHandClasses(id);
+  void el.offsetWidth;
+  el.classList.add("defeated");
+}
+
+// ══════════════════════════════════════════════════
+//   CHAT
+// ══════════════════════════════════════════════════
+function receiveChatMsg(text, senderName){
+  if(!text) return;
+  haptic([30]);
+  appendChatBubble(text, senderName || oppName, false);
+}
+
+function sendChat(){
+  const inp = document.getElementById("chat-inp");
+  const text = inp.value.trim();
+  if(!text) return;
+  inp.value = "";
+  haptic([10]);
+  appendChatBubble(text, playerName, true);
+  mqttSend({ type: "chat", role: myRole, text, name: playerName });
+}
+
+function appendChatBubble(text, senderName, mine){
+  const box = document.getElementById("chat-messages");
+  const bubble = document.createElement("div");
+  bubble.className = "chat-bubble " + (mine ? "mine" : "theirs");
+  bubble.innerHTML = `<span class="chat-sender">${escHtml(senderName)}</span>${escHtml(text)}`;
+  box.appendChild(bubble);
+  box.scrollTop = box.scrollHeight;
+}
+
+function escHtml(s){
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function showChat(visible){
+  const wrap = document.getElementById("chat-wrap");
+  wrap.classList.toggle("online", visible);
+}
+
+// ══════════════════════════════════════════════════
+//   HAPTIC
+// ══════════════════════════════════════════════════
+function haptic(pattern){
+  if(navigator.vibrate) navigator.vibrate(pattern);
+}
+
+// ══════════════════════════════════════════════════
+//   SCREEN EFFECTS
+// ══════════════════════════════════════════════════
+function flashScreen(color){
+  const f = document.getElementById("round-flash");
+  f.style.background = color;
+  f.style.opacity = "0.35";
+  setTimeout(()=>f.style.opacity="0", 300);
+}
+
+function spawnParticles(emoji){
+  for(let i=0;i<6;i++){
+    setTimeout(()=>{
+      const p = document.createElement("div");
+      p.className="particle";
+      p.textContent=emoji;
+      p.style.left=Math.random()*80+10+"vw";
+      p.style.top=Math.random()*40+20+"vh";
+      document.body.appendChild(p);
+      setTimeout(()=>p.remove(),1400);
+    },i*80);
+  }
+}
+
+// ══════════════════════════════════════════════════
+//   INIT
+// ══════════════════════════════════════════════════
+// ── VIPPS ──
+function openVipps(e){
+  e.preventDefault();
+  window.location.href = "vipps://pay?phone=41247680";
+}
+
+applyLang();
+showScreen("lang-screen");
+</script>
+</body>
+</html>
